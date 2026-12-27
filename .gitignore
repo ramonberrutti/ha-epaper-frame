@@ -1,9 +1,12 @@
-/target/
-/photo_frame/bin/
+/frame/target/
+__pycache__/
+.pytest_cache/
+.venv/
 
 # Pictures: photos may be personal, and picture files are made from them.
 /photos/
 *.epf
+!/tests/examples/*.epf
 *.[jJ][pP][gG]
 *.[jJ][pP][eE][gG]
 *.[pP][nN][gG]

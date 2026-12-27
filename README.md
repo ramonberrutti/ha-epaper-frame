@@ -1,20 +1,26 @@
 # E-ink photo frame
 
 Shows photos on a Pimoroni Inky Impression 7.3" (Spectra 6), controlled from
-Home Assistant. See [SPEC.md](SPEC.md) for the design. Phase 1, drawing a picture, works.
-Phase 2, connecting to Home Assistant, is being tested.
+Home Assistant. See [SPEC.md](SPEC.md) for the design.
+
+Phase 1, drawing a picture, works. Phase 2, discovery, pairing and control
+from Home Assistant, is next, so there is nothing to install in Home Assistant yet.
 
 | Part | What it does |
 | --- | --- |
-| `crates/frame-core` | Picture format, and image conversion behind the `convert` feature |
-| `crates/frame-app` | Home Assistant app that chooses and prepares photos |
-| `crates/frame-pi` | Screen driver and the `frame-pi` program |
-| `photo_frame` | Packaging for the Home Assistant app |
+| `custom_components/epaper_frame` | Home Assistant integration, in Python. For now, only photo conversion |
+| `frame` | Frame program, in Rust: screen driver, and commands to draw a picture |
+| `scripts` | Convert a photo on a computer, and copy the frame program to the Pi |
+| `tests` | Python tests, and the example file that both sides are tested with |
 
 ## Convert a photo, on a computer
 
+This needs Python 3.14, as Home Assistant does.
+
 ```sh
-cargo run --release -p frame-core --features convert -- photo.jpg
+python3.14 -m venv .venv
+.venv/bin/pip install -r requirements-test.txt
+.venv/bin/python scripts/convert.py photo.jpg
 ```
 
 This writes `photo.epf` for the frame and `photo.preview.png` to look at.
@@ -47,48 +53,20 @@ use the screen at a time.
 rustup target add aarch64-unknown-linux-musl   # once
 scripts/deploy.sh user@host
 scp photo.epf user@host:
-ssh user@host ./frame-pi info
-ssh user@host ./frame-pi test-pattern
-ssh user@host ./frame-pi draw photo.epf
+ssh user@host ./epaper-frame info
+ssh user@host ./epaper-frame test-pattern
+ssh user@host ./epaper-frame draw photo.epf
 ```
-
-## Run the frame as a service
-
-The frame needs its own MQTT login. Copy `packaging/pi` to the Pi, then:
-
-```sh
-sudo install -m 755 frame-pi /usr/local/bin/
-sudo install -m 600 frame-pi.env.example /etc/frame-pi.env
-sudo nano /etc/frame-pi.env
-sudo install -m 644 frame-pi.service /etc/systemd/system/
-sudo systemctl enable --now frame-pi
-```
-
-## Install the Home Assistant app
-
-See [photo_frame/DOCS.md](photo_frame/DOCS.md) for how to use it.
-
-- **From GitHub:** add this repository's address under Settings > Apps > App
-  store > Repositories. The repository and its published image must be public.
-  Pushing a tag such as `v0.1.0` publishes the image.
-- **By hand:** run `scripts/package-app.sh`, copy `target/local-app/photo_frame`
-  to the `local_apps` folder in Home Assistant, and check the store for updates.
 
 ## Test
 
 ```sh
-cargo test --workspace --all-features
-```
-
-The end-to-end tests also need Mosquitto:
-
-```sh
-cargo build --workspace
-cargo test -p frame-app --test end_to_end -- --ignored
+.venv/bin/python -m pytest
+(cd frame && cargo test)
 ```
 
 ## Licence
 
-[MIT](LICENSE). The screen driver is ported from
+[MIT](LICENSE). The screen driver and colour palettes come from
 [Pimoroni's Inky library](https://github.com/pimoroni/inky), also
 [MIT](LICENSE-PIMORONI).

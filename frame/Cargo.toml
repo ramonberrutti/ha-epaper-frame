@@ -1,0 +1,19 @@
+[package]
+name = "epaper-frame"
+description = "Draws finished pictures on the Inky Impression 7.3 (Spectra 6)"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+crc32fast = "1.5"
+embedded-hal = "1.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpiocdev = "0.8"
+linux-embedded-hal = { version = "0.5", default-features = false, features = ["i2c", "spi"] }
+
+[profile.release]
+strip = true
+lto = true

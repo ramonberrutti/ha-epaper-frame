@@ -1,0 +1,3 @@
+# The version Home Assistant uses.
+Pillow==13.0.0
+pytest

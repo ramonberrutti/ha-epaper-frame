@@ -1,12 +1,13 @@
 #!/bin/sh
-# Builds frame-pi and copies it to the Pi's home folder.
+# Builds the frame program and copies it to the Pi's home folder.
 # Usage: scripts/deploy.sh user@host [ssh options]
 set -eu
 [ $# -ge 1 ] || { echo "Usage: $0 user@host [ssh options]" >&2; exit 2; }
 host=$1
 shift
-cd "$(dirname "$0")/.."
-cargo build --release --locked -p frame-pi --target aarch64-unknown-linux-musl
-scp "$@" target/aarch64-unknown-linux-musl/release/frame-pi "$host:frame-pi.new"
-ssh "$@" "$host" 'chmod +x frame-pi.new && mv frame-pi.new frame-pi'
-echo "Copied. Run it with: ./frame-pi info"
+# Cargo reads the linker setting from the folder it runs in.
+cd "$(dirname "$0")/../frame"
+cargo build --release --locked --target aarch64-unknown-linux-musl
+scp "$@" target/aarch64-unknown-linux-musl/release/epaper-frame "$host:epaper-frame.new"
+ssh "$@" "$host" 'chmod +x epaper-frame.new && mv epaper-frame.new epaper-frame'
+echo "Copied. Run it with: ./epaper-frame info"
