@@ -1,12 +1,9 @@
 //! Connects the driver to the Pi's pins and buses.
 
 use std::error::Error;
-use std::fs::File;
-use std::io::Read;
-use std::process::ExitCode;
 
 use embedded_hal::digital::{self, ErrorKind, InputPin, OutputPin};
-use frame_core::{HEADER_BYTES, MESSAGE_BYTES, decode, encode, test_pattern};
+use frame_core::decode;
 use frame_pi::e673::E673;
 use frame_pi::eeprom::PanelInfo;
 use gpiocdev::Request;
@@ -24,45 +21,11 @@ const BUSY: u32 = 17;
 const DC: u32 = 22;
 const RESET: u32 = 27;
 
-const USAGE: &str = "\
-Usage: frame-pi <command>
-
-  info            Read the panel type
-  test-pattern    Draw six colour bars: black, white, yellow, red, blue, green
-  draw <file>     Draw a picture file made by frame-convert";
-
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-pub fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let result = match args[..] {
-        ["info"] => read_panel().map(|info| println!("{info}")),
-        ["test-pattern"] => draw(&encode(&test_pattern())),
-        ["draw", path] => read_picture(path).and_then(|message| draw(&message)),
-        ["-h" | "--help"] => {
-            println!("{USAGE}");
-            Ok(())
-        }
-        _ => Err(USAGE.into()),
-    };
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("frame-pi: {e}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-fn read_picture(path: &str) -> Result<Vec<u8>> {
-    let mut message = Vec::new();
-    // One byte more than a picture is enough to notice a file that is too long.
-    File::open(path)
-        .map_err(|e| format!("cannot open {path}: {e}"))?
-        .take(MESSAGE_BYTES as u64 + 1)
-        .read_to_end(&mut message)?;
-    Ok(message)
+pub fn info() -> Result<()> {
+    println!("{}", read_panel()?);
+    Ok(())
 }
 
 fn read_panel() -> Result<PanelInfo> {
@@ -71,9 +34,10 @@ fn read_panel() -> Result<PanelInfo> {
     PanelInfo::read(&mut i2c).map_err(|e| format!("cannot read the screen's EEPROM: {e}").into())
 }
 
-fn draw(message: &[u8]) -> Result<()> {
+/// Draws a complete message, after checking both it and the panel.
+pub fn draw(message: &[u8]) -> Result<()> {
     // Check everything before touching the screen.
-    decode(message)?;
+    let pixels = decode(message)?;
     let info = read_panel()?;
     if !info.is_supported() {
         return Err(format!("this driver does not support the panel\n{info}").into());
@@ -87,9 +51,7 @@ fn draw(message: &[u8]) -> Result<()> {
         spi: open_spi()?,
         delay: Delay,
     };
-    println!("Drawing. This takes about 30 seconds.");
-    panel.draw(&message[HEADER_BYTES..])?;
-    println!("Done.");
+    panel.draw(pixels)?;
     Ok(())
 }
 

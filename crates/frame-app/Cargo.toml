@@ -1,0 +1,20 @@
+[package]
+name = "frame-app"
+description = "Home Assistant app that chooses and prepares photos for the frame"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+frame-core = { path = "../frame-core", features = ["convert"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
+rumqttc = { version = "0.25", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+time = { version = "0.3", features = ["formatting"] }
+ureq = { version = "3", default-features = false }
+
+[dev-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+tempfile = "3"

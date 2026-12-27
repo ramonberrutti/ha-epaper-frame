@@ -9,7 +9,8 @@ The frame shows a new photo once or twice a day, and Home Assistant is the only 
 - Raspberry Pi Zero 2 W with the Pimoroni Inky Impression 7.3" (Spectra 6, 800x480, six colours)
 - Horizontal, with the four buttons ignored because the IKEA frame hides them
 - Home Assistant OS on the same home network
-- One or two photos per day
+- One or two photos per day, at times set in a Home Assistant automation (9:00 and 18:00 to start with)
+- The app only chooses and shows photos. When and why is left to automations, which can also ask for a particular photo
 - Vertical photos shown whole, with white at the sides
 - Two apps, one in Home Assistant and one on the Pi, in a new private GitHub repository that may be made public later
 
@@ -19,7 +20,6 @@ Everything else here is a proposal. These choices change what gets built:
 
 | Question | Proposal | Needed before |
 | --- | --- | --- |
-| When does the photo change? | 9:00 and 18:00 | Phase 2 |
 | Which photo sources? | Family photos, plus Wikipedia picture of the day | Phase 3 |
 | Minimal Linux on the Pi, or an ESP32? | Decide once the frame works | Phase 4 |
 
@@ -64,12 +64,15 @@ The app publishes one retained [device discovery](https://www.home-assistant.io/
 | Current photo | `image` | Shows the photo now on the frame, as a JPEG |
 | Next photo | `button` | Changes the photo now |
 | Source | `select` | Surprise me, Family photos, or Wikipedia. The Family photos name is a setting |
+| Show photo | `text` | Shows the named file from the `frame` folder, such as `special/rain.jpg` |
+| Colour strength | `number` | 0 to 100%, 50% at first. Redraws the current photo 10 seconds after the last change |
 | Status | `sensor` | Ready, Updating, or Problem |
 | Photo info | `sensor` | Title, author and licence |
 | Last changed | `sensor` | When the photo last changed |
 
 - The recipient's dashboard shows only the current photo, Next photo and Source.
 - A Home Assistant automation presses Next photo at the chosen times. Changing the schedule never touches the Pi.
+- Photos in subfolders of `frame` never join the normal rotation. They appear only through Show photo, and stay until the next change.
 - Use a last will message so Home Assistant shows the frame as unavailable when it goes offline.
 - Send discovery again whenever Home Assistant announces a restart.
 - Show the owner any Home Assistant change before applying it.
@@ -145,7 +148,7 @@ Use a second SD card with Raspberry Pi OS Lite, 64-bit. The InkyPi card stays un
 
 This needs the Mosquitto broker app and a separate MQTT user for the frame. Ask the owner before installing or changing anything in Home Assistant.
 
-- [ ] The frame appears by itself as one device with all six entities
+- [ ] The frame appears by itself as one device with all eight entities
 - [ ] Next photo works from a phone, and Current photo matches the frame
 - [ ] The schedule changes the photo at the chosen times
 - [ ] Everything recovers after restarting the Pi, the app, the broker or Home Assistant

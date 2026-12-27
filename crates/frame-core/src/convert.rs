@@ -77,8 +77,10 @@ impl From<ImageError> for ConvertError {
 pub struct Picture {
     /// The complete message for the frame.
     pub message: Vec<u8>,
-    /// The picture as a viewer sees it, so always upright.
+    /// The picture in the screen's colours, as a viewer sees it, so always upright.
     pub preview: RgbImage,
+    /// The same picture before it was reduced to six colours.
+    pub photo: RgbImage,
 }
 
 /// Converts a JPEG, PNG or WebP photo.
@@ -87,7 +89,8 @@ pub fn convert(photo: impl BufRead + Seek, options: Options) -> Result<Picture, 
         return Err(ConvertError::Saturation);
     }
     let palette = palette(options.saturation);
-    let mut colours = dither(&load(photo)?, &palette);
+    let image = load(photo)?;
+    let mut colours = dither(&image, &palette);
 
     let preview = RgbImage::from_fn(WIDTH as u32, HEIGHT as u32, |x, y| {
         Rgb(palette[index(colours[y as usize * WIDTH + x as usize])])
@@ -95,9 +98,13 @@ pub fn convert(photo: impl BufRead + Seek, options: Options) -> Result<Picture, 
     if options.rotate_180 {
         colours.reverse();
     }
+    let mut photo = RgbImage::from_pixel(WIDTH as u32, HEIGHT as u32, Rgb([255; 3]));
+    let left = (photo.width() - image.width()) / 2;
+    image::imageops::replace(&mut photo, &image, left.into(), 0);
     Ok(Picture {
         message: encode(&colours),
         preview,
+        photo,
     })
 }
 

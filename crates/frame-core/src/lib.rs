@@ -10,6 +10,9 @@ use std::fmt;
 
 #[cfg(feature = "convert")]
 pub mod convert;
+pub mod file;
+pub mod status;
+pub mod topic;
 
 pub const WIDTH: usize = 800;
 pub const HEIGHT: usize = 480;
@@ -85,6 +88,11 @@ pub fn encode(colours: &[Colour]) -> Vec<u8> {
     message
 }
 
+/// The CRC stored in a message that [`encode`] made or [`decode`] accepted.
+pub fn stored_crc(message: &[u8]) -> u32 {
+    u32::from_le_bytes([message[4], message[5], message[6], message[7]])
+}
+
 /// Checks a complete message and returns its packed pixels.
 pub fn decode(message: &[u8]) -> Result<&[u8], FormatError> {
     if message.len() != MESSAGE_BYTES {
@@ -94,7 +102,7 @@ pub fn decode(message: &[u8]) -> Result<&[u8], FormatError> {
     if header[..4] != MAGIC {
         return Err(FormatError::Magic);
     }
-    let expected = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+    let expected = stored_crc(header);
     let actual = crc32fast::hash(pixels);
     if expected != actual {
         return Err(FormatError::Crc { expected, actual });

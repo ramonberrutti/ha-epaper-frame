@@ -1,0 +1,20 @@
+name: Photo frame
+version: "0.1.0"
+slug: photo_frame
+description: Chooses and prepares photos for an e-ink photo frame
+url: https://github.com/ramonberrutti/inky-ha-mom
+image: ghcr.io/ramonberrutti/photo-frame
+arch:
+  - aarch64
+  - amd64
+init: true
+services:
+  - mqtt:need
+map:
+  - type: media
+options:
+  family_name: Family photos
+  rotate_180: false
+schema:
+  family_name: str
+  rotate_180: bool

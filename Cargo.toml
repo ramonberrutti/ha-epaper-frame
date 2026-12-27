@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/frame-core", "crates/frame-pi"]
+members = ["crates/frame-app", "crates/frame-core", "crates/frame-pi"]
 
 [workspace.package]
 version = "0.1.0"

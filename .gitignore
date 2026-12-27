@@ -1,4 +1,5 @@
 /target/
+/photo_frame/bin/
 
 # Pictures: photos may be personal, and picture files are made from them.
 /photos/

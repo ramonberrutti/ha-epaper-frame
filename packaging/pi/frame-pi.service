@@ -1,0 +1,21 @@
+[Unit]
+Description=E-ink photo frame
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/frame-pi run
+EnvironmentFile=/etc/frame-pi.env
+DynamicUser=yes
+SupplementaryGroups=spi i2c gpio
+StateDirectory=frame-pi
+Restart=always
+RestartSec=10
+# A stop waits for a refresh to finish.
+TimeoutStopSec=60
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
