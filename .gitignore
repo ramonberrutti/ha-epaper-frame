@@ -1,0 +1,21 @@
+/target/
+
+# Pictures: photos may be personal, and picture files are made from them.
+/photos/
+*.epf
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[pP][nN][gG]
+*.[wW][eE][bB][pP]
+*.[hH][eE][iI][cC]
+
+# Local settings, addresses and secrets
+.env
+.env.*
+*.local
+*.local.*
+secrets.*
+*.pem
+*.key
+
+.DS_Store
