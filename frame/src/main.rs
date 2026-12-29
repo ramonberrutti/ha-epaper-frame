@@ -4,18 +4,34 @@
 mod linux;
 
 use std::error::Error;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Read;
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
+use epaper_frame::announce::Announcer;
+use epaper_frame::http;
 use epaper_frame::picture::{FILE_BYTES, encode, test_pattern};
+use epaper_frame::screen::{Draw, Item, Screen};
+use epaper_frame::service::{Limits, Service};
+use epaper_frame::store::Store;
 
 const USAGE: &str = "\
 Usage: epaper-frame <command>
 
   info            Read the panel type
   test-pattern    Draw six colour bars: black, white, yellow, red, blue, green
-  draw <file>     Draw a picture file made by scripts/convert.py";
+  draw <file>     Draw a picture file made by scripts/convert.py
+  run             Work with Home Assistant
+  simulate <dir>  Like run, but save each picture to a folder instead of drawing it
+
+run and simulate read these environment variables:
+  STATE_DIRECTORY   Where to save the pairing and the last photo
+  PORT              8080 if not set";
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -26,6 +42,15 @@ fn main() -> ExitCode {
         ["info"] => screen::info(),
         ["test-pattern"] => draw_now(&encode(&test_pattern())),
         ["draw", path] => read_picture(path).and_then(|file| draw_now(&file)),
+        ["run"] => run(Box::new(|item| {
+            screen::draw(&item.file()).map_err(|e| e.to_string())
+        })),
+        ["simulate", folder] => {
+            let folder = PathBuf::from(folder);
+            run(Box::new(move |item| {
+                simulate(&folder, item).map_err(|e| e.to_string())
+            }))
+        }
         ["-h" | "--help"] => {
             println!("{USAGE}");
             Ok(())
@@ -56,6 +81,98 @@ fn read_picture(path: &str) -> Result<Vec<u8>> {
         .take(FILE_BYTES as u64 + 1)
         .read_to_end(&mut file)?;
     Ok(file)
+}
+
+fn run(draw: Draw) -> Result<()> {
+    let folder = std::env::var_os("STATE_DIRECTORY").ok_or("STATE_DIRECTORY is not set")?;
+    let port = match std::env::var("PORT") {
+        Ok(port) => port.parse().map_err(|_| "PORT is not a port number")?,
+        Err(_) => 8080,
+    };
+    // Before anything is counted or drawn, so that a second copy of the
+    // program stops here. The first address also accepts IPv4.
+    let listener = TcpListener::bind(("::", port))
+        .or_else(|_| TcpListener::bind(("0.0.0.0", port)))
+        .map_err(|e| format!("cannot use port {port}: {e}"))?;
+
+    let store = Store::open(folder)?;
+    let screen = Screen::start(store.clone(), draw)?;
+    let service =
+        Service::new(store, screen, &boot_id(), limits()).map_err(|e| -> Box<dyn Error> { e })?;
+    let service = Arc::new(service);
+    let server = service.clone();
+    thread::spawn(move || http::serve(listener, server));
+
+    let silent = is_simulated() && std::env::var_os("SIMULATE_SILENT").is_some();
+    let announcer = (!silent).then(|| Announcer::new(port)).transpose()?;
+    let mut announced = None;
+    loop {
+        let pairing = service.is_pairing();
+        if announced != Some(pairing) {
+            if let Some(announcer) = &announcer {
+                announcer.announce(&service.id, &service.name, pairing)?;
+            }
+            announced = Some(pairing);
+        }
+        thread::sleep(Duration::from_millis(500));
+        service.tick();
+    }
+}
+
+/// Changes each time the Pi starts. Elsewhere, each run counts as a start.
+fn boot_id() -> String {
+    fs::read_to_string("/proc/sys/kernel/random/boot_id").map_or_else(
+        |_| format!("{:?}", std::time::SystemTime::now()).replace(' ', ""),
+        |id| id.trim().to_owned(),
+    )
+}
+
+fn is_simulated() -> bool {
+    std::env::args().nth(1).as_deref() == Some("simulate")
+}
+
+/// The simulator can shorten the waits, for tests.
+fn limits() -> Limits {
+    let mut limits = Limits::default();
+    let seconds = |name| {
+        Some(Duration::from_secs_f32(
+            std::env::var(name).ok()?.parse().ok()?,
+        ))
+    };
+    if is_simulated() {
+        limits.quick_start = seconds("SIMULATE_QUICK_START").unwrap_or(limits.quick_start);
+        limits.pairing_mode = seconds("SIMULATE_PAIRING_MODE").unwrap_or(limits.pairing_mode);
+        limits.attempt = seconds("SIMULATE_ATTEMPT").unwrap_or(limits.attempt);
+    }
+    limits
+}
+
+/// Stands in for the screen: takes a while, then saves the picture. The file
+/// `code` holds the pairing code while it is shown. Creating a file called
+/// `fail` makes drawing fail.
+fn simulate(folder: &Path, item: &Item) -> Result<()> {
+    let seconds = std::env::var("SIMULATE_SECONDS").ok();
+    let seconds = seconds.and_then(|s| s.parse().ok()).unwrap_or(20.0);
+    thread::sleep(Duration::from_secs_f32(seconds));
+    if folder.join("fail").exists() {
+        return Err("simulated failure".into());
+    }
+    let count = fs::read_dir(folder)?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".epf"))
+        .count();
+    fs::write(folder.join(format!("{count:04}.epf")), item.file())?;
+    let code = folder.join("code");
+    match item {
+        Item::Code { code: digits, .. } => {
+            // In one step, so that a test can't read half of it.
+            fs::write(folder.join("code.tmp"), digits)?;
+            fs::rename(folder.join("code.tmp"), code)?;
+        }
+        Item::Photo(_) if code.exists() => fs::remove_file(code)?,
+        Item::Photo(_) => {}
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]

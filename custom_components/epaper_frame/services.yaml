@@ -1,0 +1,11 @@
+show_photo:
+  target:
+    entity:
+      integration: epaper_frame
+      domain: image
+  fields:
+    photo:
+      required: true
+      example: special/rain.jpg
+      selector:
+        text:

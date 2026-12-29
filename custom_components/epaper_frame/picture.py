@@ -37,6 +37,8 @@ class Picture:
     """The complete picture file."""
     preview: Image.Image
     """The picture in the screen's colours, always upright."""
+    photo: Image.Image
+    """The same picture before it was reduced to six colours."""
 
 
 def convert(
@@ -49,16 +51,19 @@ def convert(
     colours = Image.new("P", (1, 1))
     colours.putpalette(palette)
 
-    image = _fit(_load(photo)).quantize(
-        palette=colours, dither=Image.Dither.FLOYDSTEINBERG
-    )
+    fitted = _fit(_load(photo))
+    position = ((WIDTH - fitted.width) // 2, 0)
+    whole = Image.new("RGB", (WIDTH, HEIGHT), "white")
+    whole.paste(fitted, position)
+
+    image = fitted.quantize(palette=colours, dither=Image.Dither.FLOYDSTEINBERG)
     # Added after dithering, so the sides of a vertical photo stay pure white.
     preview = Image.new("P", (WIDTH, HEIGHT), WHITE)
     preview.putpalette(palette)
-    preview.paste(image, ((WIDTH - image.width) // 2, 0))
+    preview.paste(image, position)
 
     pixels = preview.tobytes()
-    return Picture(encode(pixels[::-1] if rotate_180 else pixels), preview)
+    return Picture(encode(pixels[::-1] if rotate_180 else pixels), preview, whole)
 
 
 def encode(pixels: bytes) -> bytes:
@@ -107,7 +112,9 @@ def _load(photo: BinaryIO) -> Image.Image:
         image = image.point(lambda value: value * (1 / 257)).convert("L")
     if image.has_transparency_data:
         image = image.convert("RGBA")
-        return Image.alpha_composite(Image.new("RGBA", image.size, "white"), image).convert("RGB")
+        return Image.alpha_composite(
+            Image.new("RGBA", image.size, "white"), image
+        ).convert("RGB")
     return image.convert("RGB")
 
 

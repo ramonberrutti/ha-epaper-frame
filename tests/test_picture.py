@@ -67,7 +67,14 @@ def test_file_layout():
     assert len(data) == 192_008
     assert data[:4] == b"EPF1"
     assert int.from_bytes(data[4:8], "little") == crc32(data[8:])
-    assert {n for byte in data[8:] for n in (byte >> 4, byte & 15)} <= {0, 1, 2, 3, 5, 6}
+    assert {n for byte in data[8:] for n in (byte >> 4, byte & 15)} <= {
+        0,
+        1,
+        2,
+        3,
+        5,
+        6,
+    }
 
 
 def test_palette_matches_pimoroni():
@@ -145,7 +152,9 @@ def test_dithering_keeps_average_brightness():
 
 def test_16_bit_grey_keeps_its_brightness():
     picture = convert(file(Image.new("I;16", (800, 480), 110 * 257)))
-    assert ImageStat.Stat(picture.preview.convert("L")).mean[0] == pytest.approx(110, abs=2)
+    assert ImageStat.Stat(picture.preview.convert("L")).mean[0] == pytest.approx(
+        110, abs=2
+    )
 
 
 @pytest.mark.parametrize(

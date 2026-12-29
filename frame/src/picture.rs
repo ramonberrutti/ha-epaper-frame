@@ -82,6 +82,11 @@ pub fn encode(colours: &[Colour]) -> Vec<u8> {
     file
 }
 
+/// The CRC stored in a file that [`encode`] made or [`decode`] accepted.
+pub fn stored_crc(file: &[u8]) -> u32 {
+    u32::from_le_bytes([file[4], file[5], file[6], file[7]])
+}
+
 /// Checks a complete picture file and returns its packed pixels.
 pub fn decode(file: &[u8]) -> Result<&[u8], FormatError> {
     if file.len() != FILE_BYTES {
@@ -91,7 +96,7 @@ pub fn decode(file: &[u8]) -> Result<&[u8], FormatError> {
     if header[..4] != MAGIC {
         return Err(FormatError::Magic);
     }
-    let expected = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+    let expected = stored_crc(header);
     let actual = crc32fast::hash(pixels);
     if expected != actual {
         return Err(FormatError::Crc { expected, actual });

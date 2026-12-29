@@ -88,12 +88,12 @@ The frame announces itself with mDNS, the same method printers and Chromecasts u
 2. Home Assistant asks for the code. It connects over TLS and notes the frame's certificate.
 3. Both sides use SPAKE2 to turn the code into the same secret key. The code itself is never sent.
 4. Home Assistant sends its own certificate, created for this frame only, with a proof made from that key. The proof covers both certificates.
-5. The frame checks the proof, saves the certificate, closes pairing and answers with its own proof.
+5. The frame checks the proof, closes pairing and answers with its own proof. It holds the new certificate for 60 seconds, without saving it yet.
 6. Home Assistant checks that proof and saves the frame's certificate.
-7. Home Assistant reconnects with mutual TLS. Pairing counts as finished only when that works.
+7. Home Assistant reconnects with mutual TLS. Pairing counts as finished only when that works, and then the frame saves the certificate. If it doesn't happen in time, the frame shows a new code, so a lost answer can't leave it paired with nobody.
 8. The first photo replaces the code on the screen.
 
-- After five wrong codes, the frame creates a new code and redraws the screen.
+- After five wrong codes, the frame creates a new code and redraws the screen. A code works only once it is on the screen.
 - Removing the frame from Home Assistant unpairs it, and it shows a new code.
 - The pairing screen uses digits and text stored in the program as simple bitmaps, so the frame needs no font or image library.
 
@@ -129,7 +129,7 @@ Both sides prove who they are on every connection, and everything between them i
 
 Pairing with SPAKE2 is what makes these saved certificates trustworthy from the first connection.
 
-The Python side was tested with the `aiohttp` and `cryptography` versions Home Assistant uses. The paired client could send a picture, while a client with no certificate, one with the wrong certificate and a fake frame were all refused. TLS on the Rust side hasn't been tested.
+The Python side was tested with the `aiohttp` and `cryptography` versions Home Assistant uses. The paired client could send a picture, while a client with no certificate, one with the wrong certificate and a fake frame were all refused. The Rust side passes the same tests, run against Home Assistant's own code.
 
 ## Recovering without buttons
 
@@ -172,6 +172,7 @@ This handles a lost or replaced Home Assistant.
 3. If a new pairing succeeds, it replaces the old one. If not, the old pairing and the last photo come back.
 
 - Any start that lasts over a minute resets the count.
+- The frame counts a start only once its program runs. On Raspberry Pi OS, wait about 30 seconds before unplugging it.
 - The old Home Assistant can't control the frame during those 10 minutes, but its pairing isn't deleted.
 - If the Wi-Fi is also missing, Wi-Fi setup comes first and pairing mode follows.
 - Anyone who can unplug the frame can start this. That is accepted, because they are already in the house.
@@ -321,17 +322,17 @@ Use a second SD card with Raspberry Pi OS Lite, 64-bit. The InkyPi card stays un
 
 Test the integration on a separate Home Assistant first. Ask the owner before installing it on the real one.
 
-- [ ] An unpaired frame shows a code and appears as discovered without typing an address
-- [ ] Typing the address by hand also works
-- [ ] A wrong code or a swapped certificate is refused, and five failures produce a new code
-- [ ] Connections with no certificate or the wrong one are refused, and Home Assistant refuses a fake frame
+- [x] An unpaired frame shows a code and appears as discovered without typing an address
+- [x] Typing the address by hand also works
+- [x] A wrong code or a swapped certificate is refused, and five failures produce a new code
+- [x] Connections with no certificate or the wrong one are refused, and Home Assistant refuses a fake frame
 - [ ] Next photo works from a phone, and Current photo matches the frame
 - [ ] An automation changes the photo at the chosen times
 - [ ] An automation can show a named photo from a subfolder
 - [ ] Everything recovers after restarting the Pi or Home Assistant, and after the frame's address changes
-- [ ] Restarting the Pi doesn't redraw a picture already on the screen
-- [ ] Removing the frame from Home Assistant brings back a code
-- [ ] The fifth quick start opens pairing mode, and an unused one restores the old pairing and photo
+- [x] Restarting the Pi doesn't redraw a picture already on the screen
+- [x] Removing the frame from Home Assistant brings back a code
+- [x] The fifth quick start opens pairing mode, and an unused one restores the old pairing and photo
 
 ### Phase 3: photo sources and daily use
 

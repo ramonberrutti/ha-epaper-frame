@@ -1,0 +1,79 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "description": "Type the frame's address if Home Assistant didn't find it by itself.",
+        "data": { "host": "Address", "port": "Port" }
+      },
+      "pair": {
+        "title": "Pair {name}",
+        "description": "Type the six-digit code that is on the frame's screen.",
+        "data": { "code": "Code" }
+      },
+      "reconfigure": {
+        "description": "Change the address of the frame. It stays paired.",
+        "data": { "host": "Address", "port": "Port" }
+      }
+    },
+    "error": {
+      "cannot_connect": "Home Assistant can't reach the frame.",
+      "busy": "The frame isn't ready yet. Wait until the code is on the screen, then try again.",
+      "not_pairing": "The frame isn't open for pairing. Plug it in and unplug it four times, each time for less than a minute, then plug it in again and wait for the code.",
+      "wrong_code": "That isn't the code on the screen. After five wrong codes, the frame shows a new one."
+    },
+    "abort": {
+      "already_configured": "This frame is already set up.",
+      "already_in_progress": "This frame is already being set up.",
+      "cannot_connect": "Home Assistant can't reach the frame.",
+      "not_pairing": "This frame is paired with another Home Assistant.",
+      "reauth_successful": "The frame is paired again.",
+      "reconfigure_successful": "The address was changed.",
+      "wrong_frame": "A different frame answered at this address."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "description": "The current photo is redrawn after a change.",
+        "data": {
+          "saturation": "Colour strength",
+          "rotate_180": "The frame is mounted upside down"
+        }
+      }
+    }
+  },
+  "entity": {
+    "button": { "next_photo": { "name": "Next photo" } },
+    "image": { "current_photo": { "name": "Current photo" } },
+    "select": {
+      "source": {
+        "name": "Source",
+        "state": { "surprise": "Surprise me", "family": "Family photos" }
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": { "ready": "Ready", "updating": "Updating", "problem": "Problem" }
+      },
+      "photo_info": { "name": "Photo info" },
+      "last_changed": { "name": "Last changed" }
+    }
+  },
+  "exceptions": {
+    "no_such_photo": { "message": "There is no photo called {photo} in the frame folder." }
+  },
+  "services": {
+    "show_photo": {
+      "name": "Show photo",
+      "description": "Shows a particular photo until the next change.",
+      "fields": {
+        "photo": {
+          "name": "Photo",
+          "description": "The file's name inside the frame folder in Media. It can be in a subfolder."
+        }
+      }
+    }
+  }
+}

@@ -1,3 +1,9 @@
 # Builds static Linux binaries without a separate cross-compiler.
 [target.aarch64-unknown-linux-musl]
 linker = "rust-lld"
+
+# For the small amount of C in the `ring` crate.
+[env]
+CC_aarch64_unknown_linux_musl = "clang"
+# Makes clang use its own headers, because there are none from musl.
+CFLAGS_aarch64_unknown_linux_musl = "-U__musl__"

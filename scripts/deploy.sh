@@ -7,6 +7,9 @@ host=$1
 shift
 # Cargo reads the linker setting from the folder it runs in.
 cd "$(dirname "$0")/../frame"
+# Apple's ar can't make Linux libraries, so use LLVM's.
+ar=$(command -v llvm-ar || echo "$(brew --prefix llvm)/bin/llvm-ar")
+export AR_aarch64_unknown_linux_musl="$ar"
 cargo build --release --locked --target aarch64-unknown-linux-musl
 scp "$@" target/aarch64-unknown-linux-musl/release/epaper-frame "$host:epaper-frame.new"
 ssh "$@" "$host" 'chmod +x epaper-frame.new && mv epaper-frame.new epaper-frame'

@@ -20,7 +20,10 @@ def main() -> None:
         "-o", "--output", type=Path, help="picture file to write (default: <photo>.epf)"
     )
     parser.add_argument(
-        "-p", "--preview", type=Path, help="preview to write (default: <photo>.preview.png)"
+        "-p",
+        "--preview",
+        type=Path,
+        help="preview to write (default: <photo>.preview.png)",
     )
     parser.add_argument(
         "-s", "--saturation", type=float, default=0.5, help="0 to 1 (default: 0.5)"

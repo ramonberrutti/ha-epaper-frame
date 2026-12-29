@@ -1,0 +1,17 @@
+[Unit]
+Description=E-paper photo frame
+
+[Service]
+# Doesn't wait for the network, so that quick starts are counted early.
+ExecStart=/usr/local/bin/epaper-frame run
+Restart=always
+RestartSec=5
+DynamicUser=yes
+SupplementaryGroups=spi i2c gpio
+StateDirectory=epaper-frame
+StateDirectoryMode=0700
+ProtectHome=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

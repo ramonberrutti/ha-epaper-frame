@@ -1,3 +1,5 @@
-# The version Home Assistant uses.
-Pillow==13.0.0
-pytest
+# Brings Home Assistant, Pillow and pytest.
+pytest-homeassistant-custom-component==0.13.375
+# The version that this Home Assistant release uses.
+habluetooth==7.1.2
+spake2==0.9
