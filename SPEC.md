@@ -1,6 +1,6 @@
 # E-ink photo frame spec
 
-The frame shows the photo that Home Assistant gives it, and Home Assistant is the only thing its recipient ever uses to control it. This spec is written to be handed to Claude Code. Build one phase at a time and stop at each phase's check.
+The frame shows the photo that Home Assistant gives it, and Home Assistant is the only thing needed to control it. The project is built one phase at a time, and each phase ends with a list of checks.
 
 ## Decided
 
@@ -14,7 +14,7 @@ The frame shows the photo that Home Assistant gives it, and Home Assistant is th
 - Home Assistant OS, with one or two photos per day
 - The integration receives a photo, converts it and shows it. It never chooses one. Which photo, when and why is left to automations
 - The integration is called `epaper_frame`
-- One new private GitHub repository that may be made public later
+- One GitHub repository for both parts
 - Recovery without buttons: plugging the frame in and out starts pairing mode, and a missing Wi-Fi starts Wi-Fi setup. If nobody uses them, the old settings come back
 
 ## Still open
@@ -243,7 +243,6 @@ The integration creates one device with these entities:
 - The integration has no schedule, no list of photos and no folder of its own.
 - Redraw the current photo after a change of these settings. Keep a copy of the original for that.
 - If the frame doesn't answer, its entities show as unavailable.
-- Show the owner any other Home Assistant change before applying it.
 
 ## Receiving and preparing a photo, in the integration
 
@@ -289,7 +288,7 @@ Write the driver against Rust's `embedded-hal` interfaces, not Linux directly, s
 
 ## Build phases
 
-The frame can be given after phase 3. Phase 4 is optional and changes only what is inside the frame.
+The frame is complete after phase 3. Phase 4 is optional and changes only what is inside the frame.
 
 ### Phase 1: draw one picture
 
@@ -302,7 +301,7 @@ Use a second SD card with Raspberry Pi OS Lite, 64-bit. The InkyPi card stays un
 
 ### Phase 2: discovery, pairing and control
 
-Test the integration on a separate Home Assistant first. Ask the owner before installing it on the real one.
+Test the integration on a separate Home Assistant before using it on a real one.
 
 - [x] An unpaired frame shows a code and appears as discovered without typing an address
 - [x] Typing the address by hand also works
@@ -349,12 +348,12 @@ Checks for either one:
 ## Rules for the code
 
 - Use one repository: the integration in `custom_components/epaper_frame/`, which is where HACS expects it, and the Rust program in `frame/`.
-- Until the repository is public, install the integration by copying its folder by hand.
+- Install the integration by copying its folder by hand.
 - Convert photos with Pillow, which Home Assistant already includes and Pimoroni's driver also uses.
 - Run photo processing in a background thread, one photo at a time, and reject images above 50 megapixels.
 - The frame program must not depend on any image library.
 - Test the picture format from both sides with the same example files. Everything except the driver must be testable on a computer.
 - Include a simulated frame, so the integration can be tested without the real screen.
-- Keep passwords, keys, personal photos, names and home network details out of Git and logs from the first commit, because the repository may become public. Use made-up examples and freely licensed test photos.
+- Keep passwords, keys, personal photos, names and home network details out of Git and logs, because the repository is public. Use made-up examples and freely licensed test photos.
 - Write saved state to a temporary file and rename it, so a power cut can't leave it half written.
 - Proposed licence: MIT, the same as Pimoroni's driver. Keep Pimoroni's copyright notice with the ported code.

@@ -5,10 +5,10 @@
   "codeowners": ["@ramonberrutti"],
   "config_flow": true,
   "dependencies": ["media_source"],
-  "documentation": "https://github.com/ramonberrutti/inky-ha-mom",
+  "documentation": "https://github.com/ramonberrutti/ha-epaper-frame",
   "integration_type": "device",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/ramonberrutti/inky-ha-mom/issues",
+  "issue_tracker": "https://github.com/ramonberrutti/ha-epaper-frame/issues",
   "requirements": ["spake2==0.9"],
   "version": "0.3.0",
   "zeroconf": ["_epaper-frame._tcp.local."]

@@ -7,6 +7,13 @@ Give it a photo from an automation, a script or a dashboard, and it fits the pho
 to the screen, converts it to six colours and draws it. What to show, and when, is
 up to you.
 
+This is a personal project, made for one frame. Before you use it, note that:
+
+- Wi-Fi setup from a phone has been tested only with a simulated network, not yet on a
+  real frame.
+- Pairing uses the [`spake2`](https://github.com/RustCrypto/PAKEs/tree/master/spake2)
+  library, which has never had an independent security audit.
+
 | Part | What it does |
 | --- | --- |
 | `custom_components/epaper_frame` | Home Assistant integration, in Python |
