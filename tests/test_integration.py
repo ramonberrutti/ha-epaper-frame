@@ -4,7 +4,7 @@ import asyncio
 import io
 import time
 from ipaddress import ip_address
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.config_entries import (
@@ -35,13 +35,14 @@ def setup(enable_custom_integrations, mock_async_zeroconf):
 @pytest.fixture
 def photos(hass, tmp_path):
     """The Media folder with one photo of each colour."""
-    folder = tmp_path / "media/frame"
-    (folder / "special").mkdir(parents=True)
+    folder = tmp_path / "media"
+    folder.mkdir()
     for name in COLOURS:
         add_photo(folder, name)
     hass.config.config_dir = str(tmp_path / "config")
     (tmp_path / "config/.storage").mkdir(parents=True)
-    hass.config.media_dirs = {"local": str(tmp_path / "media")}
+    hass.config.media_dirs = {"local": str(folder)}
+    hass.config.allowlist_external_dirs = {str(folder)}
     return folder
 
 
@@ -110,37 +111,43 @@ def state(hass, entity):
     return hass.states.get(entity.format("photo_frame_test"))
 
 
-async def press_next(hass):
-    await hass.services.async_call(
-        "button",
-        "press",
-        {"entity_id": "button.photo_frame_test_next_photo"},
-        blocking=True,
-    )
-
-
-async def show(hass, name):
+async def show(hass, photo):
     await hass.services.async_call(
         DOMAIN,
         "show_photo",
-        {"entity_id": "image.photo_frame_test_current_photo", "photo": name},
+        {"entity_id": "image.photo_frame_test_current_photo", "photo": photo},
         blocking=True,
     )
+
+
+async def start(hass, frame, photos):
+    """Pair, and show the first photo."""
+    entry = await add(hass, frame)
+    await show(hass, str(photos / "red.png"))
+    await settle(hass, entry)
+    # The code, the message that asks for a photo, and the photo. The photo
+    # replaces the message if that is still waiting to be drawn.
+    assert len(frame.drawn) in (2, 3)
+    return entry
 
 
 async def test_pair_and_first_photo(hass, frame, photos, hass_client):
     entry = await add(hass, frame)
-    await settle(hass, entry)
     await frame.drawn_count(2)
     assert not (frame.screen / "code").exists()
-
-    title = state(hass, "sensor.{}_photo_info").state
-    assert title in COLOURS
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
     assert state(hass, "sensor.{}_status").state == "ready"
-    assert state(hass, "select.{}_source").state == "surprise"
+    assert state(hass, "sensor.{}_photo_info").state == "unknown"
+
+    await show(hass, str(photos / "red.png"))
+    await settle(hass, entry)
+    await frame.drawn_count(3)
+    assert state(hass, "sensor.{}_photo_info").state == "red"
+    assert state(hass, "sensor.{}_status").state == "ready"
     assert state(hass, "sensor.{}_last_changed").state not in ("unknown", "unavailable")
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == 6
+    assert len(entities) == 4
     assert len(dr.async_get(hass).devices) == 1
 
     # The dashboard gets the same photo as the frame, but in full colour.
@@ -150,86 +157,134 @@ async def test_pair_and_first_photo(hass, frame, photos, hass_client):
     image = Image.open(io.BytesIO(await response.read()))
     assert image.size == (800, 480)
     difference = [
-        a - b for a, b in zip(image.getpixel((9, 9)), COLOURS[title], strict=True)
+        a - b for a, b in zip(image.getpixel((9, 9)), COLOURS["red"], strict=True)
     ]
     assert max(map(abs, difference)) < 5
 
 
-async def test_next_photo_never_repeats_early(hass, frame, photos):
-    entry = await add(hass, frame)
-    await settle(hass, entry)
-    seen = [state(hass, "sensor.{}_photo_info").state]
-    for _ in range(2):
-        await press_next(hass)
-        await settle(hass, entry)
-        seen.append(state(hass, "sensor.{}_photo_info").state)
-    assert set(seen) == set(COLOURS)
-
-
-async def test_extra_presses_count_as_one(hass, frame, photos):
-    entry = await add(hass, frame)
-    await settle(hass, entry)
-    await frame.restart(seconds=0.5)
-    await press_next(hass)
-    assert state(hass, "sensor.{}_status").state == "updating"
-    for _ in range(4):
-        await press_next(hass)
-    await settle(hass, entry)
-    await settle(hass, entry)
-    await frame.drawn_count(4)  # the code, the first photo, and two changes
-
-
-async def test_show_photo(hass, frame, photos):
+async def test_ways_to_give_a_photo(hass, frame, photos):
+    entry = await start(hass, frame, photos)
+    (photos / "special").mkdir()
     add_photo(photos, "special/rain", COLOURS["blue"])
-    entry = await add(hass, frame)
-    await settle(hass, entry)
-    await show(hass, "special/rain.png")
-    await settle(hass, entry)
-    assert state(hass, "sensor.{}_photo_info").state == "rain"
-    for name in ("missing.png", "../../config/secrets.yaml", "/etc/hosts"):
-        with pytest.raises(HomeAssistantError):
-            await show(hass, name)
-    # It isn't part of the rotation.
-    for _ in range(4):
-        await press_next(hass)
+    rain = "media-source://media_source/local/special/rain.png"
+    picked = {
+        "media_content_id": "media-source://media_source/local/green.png",
+        "media_content_type": "image/png",
+        "metadata": {"title": "The garden", "children_media_class": None},
+    }
+    own = "media-source://image/image.photo_frame_test_current_photo"
+    for photo, title, reference in (
+        (rain, "rain", rain),
+        (picked, "The garden", picked["media_content_id"]),
+        (str(photos / "blue.png"), "blue", str(photos / "blue.png")),
+        # Raw data from an image entity.
+        (own, "Photo frame TEST Current photo", own),
+    ):
+        await show(hass, photo)
         await settle(hass, entry)
-        assert state(hass, "sensor.{}_photo_info").state in COLOURS
+        info = state(hass, "sensor.{}_photo_info")
+        assert (info.state, info.attributes["photo"]) == (title, reference)
 
 
-async def test_showing_a_damaged_photo_keeps_the_old_one(hass, frame, photos):
-    (photos / "special/bad.jpg").write_bytes(b"not a photo")
-    entry = await add(hass, frame)
+async def test_photo_from_a_camera(hass, frame, photos):
+    entry = await start(hass, frame, photos)
+    with pytest.raises(HomeAssistantError):
+        await show(hass, "media-source://camera/camera.door")
+    hass.config.components.add("camera")
+    hass.states.async_set("camera.door", "idle", {"friendly_name": "Front door"})
+    module = MagicMock()
+    module.async_get_image = AsyncMock(
+        return_value=MagicMock(content=(photos / "blue.png").read_bytes())
+    )
+    with (
+        patch.dict("sys.modules", {"homeassistant.components.camera": module}),
+        patch("homeassistant.components.camera", module, create=True),
+    ):
+        await show(hass, "media-source://camera/camera.door")
+    module.async_get_image.assert_awaited_once_with(hass, "camera.door")
     await settle(hass, entry)
-    before = state(hass, "sensor.{}_photo_info").state
-    with pytest.raises(HomeAssistantError, match="bad.jpg"):
-        await show(hass, "special/bad.jpg")
-    await hass.async_block_till_done()
-    assert state(hass, "sensor.{}_photo_info").state == before
-    assert state(hass, "sensor.{}_status").state == "problem"
-    assert "bad.jpg" in state(hass, "sensor.{}_status").attributes["detail"]
-    await press_next(hass)
-    await settle(hass, entry)
-    assert state(hass, "sensor.{}_status").state == "ready"
+    assert state(hass, "sensor.{}_photo_info").state == "Front door"
 
 
-async def test_empty_folder_then_a_photo(hass, frame, photos):
-    for path in photos.glob("*.png"):
-        path.unlink()
-    (photos / "phone.heic").touch()
-    entry = await add(hass, frame)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    status = state(hass, "sensor.{}_status")
-    assert status.state == "problem"
-    assert "HEIC" in status.attributes["detail"]
-    add_photo(photos, "red")
+async def test_refused_photos_keep_the_old_one(hass, frame, photos, tmp_path):
+    entry = await start(hass, frame, photos)
+    drawn = len(frame.drawn)
+    (tmp_path / "secret.png").write_bytes((photos / "blue.png").read_bytes())
+    (photos / "link.png").symlink_to(tmp_path / "secret.png")
+    (photos / "bad.jpg").write_bytes(b"not a photo")
+    (photos / "huge.png").write_bytes(bytes(50_000_001))
+    for photo, reason in (
+        (str(tmp_path / "secret.png"), "path_not_allowed"),
+        (str(photos / "../secret.png"), "path_not_allowed"),
+        (str(photos / "link.png"), "path_not_allowed"),
+        ("red.png", "path_not_allowed"),
+        (str(photos / "missing.png"), "cannot_read"),
+        (str(photos), "cannot_read"),
+        (str(photos / "huge.png"), "too_large"),
+        ("media-source://media_source/local/missing.png", "cannot_read"),
+        ("media-source://media_source/local/../secret.png", None),
+        ("media-source://image/image.missing", None),
+        (str(photos / "bad.jpg"), None),
+    ):
+        with pytest.raises(HomeAssistantError) as error:
+            await show(hass, photo)
+        if reason:
+            assert error.value.translation_key == reason, photo
     await settle(hass, entry)
     assert state(hass, "sensor.{}_photo_info").state == "red"
     assert state(hass, "sensor.{}_status").state == "ready"
+    await frame.drawn_count(drawn)
+
+
+async def test_newest_request_wins(hass, frame, photos):
+    entry = await start(hass, frame, photos)
+    drawn = len(frame.drawn)
+    await frame.restart(seconds=0.5)
+    await show(hass, str(photos / "blue.png"))
+    assert state(hass, "sensor.{}_status").state == "updating"
+    await show(hass, str(photos / "red.png"))
+    await show(hass, str(photos / "green.png"))
+    await settle(hass, entry)
+    assert state(hass, "sensor.{}_photo_info").state == "green"
+    await frame.drawn_count(drawn + 2)
+
+
+async def test_the_same_photo_is_not_redrawn(hass, frame, photos):
+    entry = await start(hass, frame, photos)
+    drawn = len(frame.drawn)
+    changed = state(hass, "sensor.{}_last_changed").state
+    await show(hass, str(photos / "red.png"))
+    await settle(hass, entry)
+    assert state(hass, "sensor.{}_last_changed").state == changed
+    await frame.drawn_count(drawn)
+
+
+async def test_upgrade_from_photo_sources(hass, frame, photos):
+    """Version 0.2 chose the photos itself, and saved other details."""
+    entry = await start(hass, frame, photos)
+    drawn = len(frame.drawn)
+    coordinator = entry.runtime_data
+    for key in ("wanted", "shown"):
+        photo = coordinator._saved[key]
+        del photo["photo"], photo["content"]
+        photo |= {"source": "family", "name": "red.png", "author": None}
+    coordinator._saved |= {"source": "family", "memories": {}}
+    await coordinator._store.async_save(coordinator._saved)
+    for file in coordinator._folder.glob("*.original"):
+        file.unlink()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    hass.config_entries.async_update_entry(entry, options={"rotate_180": True})
+    await settle(hass, entry)
+    assert state(hass, "sensor.{}_photo_info").state == "red"
+    await frame.drawn_count(drawn)
+    await show(hass, str(photos / "blue.png"))
+    await settle(hass, entry)
+    assert state(hass, "sensor.{}_photo_info").state == "blue"
 
 
 async def test_frame_away_and_back(hass, frame, photos):
-    entry = await add(hass, frame)
-    await settle(hass, entry)
+    entry = await start(hass, frame, photos)
+    drawn = len(frame.drawn)
     frame.unplug()
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
@@ -239,12 +294,11 @@ async def test_frame_away_and_back(hass, frame, photos):
     await frame.answers()
     await settle(hass, entry)
     assert state(hass, "sensor.{}_status").state == "ready"
-    await frame.drawn_count(2)
+    await frame.drawn_count(drawn)
 
 
 async def test_confirmation_while_preparing_the_next(hass, frame, photos):
-    entry = await add(hass, frame)
-    await settle(hass, entry)
+    entry = await start(hass, frame, photos)
     coordinator = entry.runtime_data
     prepare = coordinator._prepare
     first = coordinator.shown["crc"]
@@ -253,11 +307,11 @@ async def test_confirmation_while_preparing_the_next(hass, frame, photos):
         time.sleep(0.5)
         return prepare(*args)
 
-    await press_next(hass)
+    await show(hass, str(photos / "blue.png"))
     second = coordinator._saved["wanted"]["crc"]
     await asyncio.sleep(0.2)
     with patch.object(coordinator, "_prepare", slowly):
-        change = hass.async_create_task(coordinator._async_change())
+        change = hass.async_create_task(show(hass, str(photos / "green.png")))
         await asyncio.sleep(0.1)
         await coordinator._async_sync(await coordinator._client.status())
         assert coordinator.shown["crc"] == second != first
@@ -266,35 +320,33 @@ async def test_confirmation_while_preparing_the_next(hass, frame, photos):
 
 
 async def test_restart_keeps_the_photo(hass, frame, photos):
-    entry = await add(hass, frame)
-    await settle(hass, entry)
+    entry = await start(hass, frame, photos)
+    drawn = len(frame.drawn)
     before = state(hass, "sensor.{}_last_changed").state
     assert await hass.config_entries.async_reload(entry.entry_id)
     await settle(hass, entry)
     assert state(hass, "sensor.{}_last_changed").state == before
-    await frame.drawn_count(2)
+    await frame.drawn_count(drawn)
 
 
 async def test_missed_picture_is_sent_later(hass, frame, photos):
     """The frame goes away just after Home Assistant chose a photo."""
-    entry = await add(hass, frame)
-    await settle(hass, entry)
-    before = state(hass, "sensor.{}_photo_info").state
+    entry = await start(hass, frame, photos)
+    drawn = len(frame.drawn)
     frame.unplug()
-    await press_next(hass)
+    await show(hass, str(photos / "blue.png"))
     await hass.async_block_till_done()
     frame.plug_in()
     await frame.answers()
     await settle(hass, entry)
-    assert state(hass, "sensor.{}_photo_info").state != before
-    await frame.drawn_count(3)
+    assert state(hass, "sensor.{}_photo_info").state == "blue"
+    await frame.drawn_count(drawn + 1)
 
 
 async def test_failed_drawing_is_tried_three_times(hass, frame, photos):
-    entry = await add(hass, frame)
-    await settle(hass, entry)
+    entry = await start(hass, frame, photos)
     (frame.screen / "fail").touch()
-    await press_next(hass)
+    await show(hass, str(photos / "blue.png"))
     for _ in range(12):
         await asyncio.sleep(0.1)
         await entry.runtime_data.async_refresh()
@@ -306,7 +358,7 @@ async def test_failed_drawing_is_tried_three_times(hass, frame, photos):
         "simulated failure",
     )
     (frame.screen / "fail").unlink()
-    await press_next(hass)
+    await show(hass, str(photos / "blue.png"))
     await settle(hass, entry)
     assert state(hass, "sensor.{}_status").state == "ready"
 
@@ -316,9 +368,8 @@ async def test_options_redraw_the_photo(hass, frame, photos):
     image = Image.new("RGB", (800, 480), COLOURS["red"])
     image.paste(COLOURS["blue"], (0, 240, 800, 480))
     image.save(photos / "half.png")
-    entry = await add(hass, frame)
-    await settle(hass, entry)
-    await show(hass, "half.png")
+    entry = await start(hass, frame, photos)
+    await show(hass, str(photos / "half.png"))
     await settle(hass, entry)
     changed = state(hass, "sensor.{}_last_changed").state
     drawn = state(hass, "image.{}_current_photo").state
@@ -336,26 +387,12 @@ async def test_options_redraw_the_photo(hass, frame, photos):
     assert state(hass, "image.{}_current_photo").state != drawn
 
 
-async def test_source_is_remembered(hass, frame, photos):
-    entry = await add(hass, frame)
-    await hass.services.async_call(
-        "select",
-        "select_option",
-        {"entity_id": "select.photo_frame_test_source", "option": "family"},
-        blocking=True,
-    )
-    await settle(hass, entry)
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    assert state(hass, "select.{}_source").state == "family"
-
-
 async def test_removing_unpairs(hass, frame, photos, tmp_path):
-    entry = await add(hass, frame)
-    await settle(hass, entry)
+    entry = await start(hass, frame, photos)
     await hass.config_entries.async_remove(entry.entry_id)
     await frame.code()
     assert not list((tmp_path / "config/.storage").glob("epaper_frame*"))
-    await settle(hass, await add(hass, frame))
+    await add(hass, frame)
 
 
 async def test_adding_by_address(hass, frame, photos):
@@ -396,8 +433,7 @@ async def test_discovery_of_a_frame_paired_elsewhere(hass, frame, photos):
 
 
 async def test_new_address(hass, frame, photos):
-    entry = await add(hass, frame)
-    await settle(hass, entry)
+    entry = await start(hass, frame, photos)
     frame.unplug()
     old, frame.port = frame.port, frame.port + 1
     frame.plug_in()
@@ -424,8 +460,7 @@ async def test_new_address(hass, frame, photos):
 
 
 async def test_pairing_mode_asks_again_and_recovers(hass, frame, photos):
-    entry = await add(hass, frame)
-    await settle(hass, entry)
+    entry = await start(hass, frame, photos)
     for _ in range(3):
         await frame.restart()
     await frame.restart(pairing_mode=1)

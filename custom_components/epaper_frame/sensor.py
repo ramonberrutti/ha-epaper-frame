@@ -42,12 +42,12 @@ class Status(FrameEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Why there is a problem, or which files were skipped."""
+        """Why there is a problem."""
         return {"detail": self.coordinator.detail}
 
 
 class PhotoInfo(FrameEntity, SensorEntity):
-    """The photo's title, with its author and licence as attributes."""
+    """The photo's title, with what was asked for as an attribute."""
 
     @property
     def native_value(self) -> str | None:
@@ -57,9 +57,8 @@ class PhotoInfo(FrameEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Who made the photo."""
-        shown = self.coordinator.shown or {}
-        return {"author": shown.get("author"), "licence": shown.get("licence")}
+        """The value that shows the same photo again."""
+        return {"photo": (self.coordinator.shown or {}).get("photo")}
 
 
 class LastChanged(FrameEntity, SensorEntity):

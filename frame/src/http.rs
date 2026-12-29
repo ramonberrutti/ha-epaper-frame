@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::picture::FILE_BYTES;
 use crate::service::Service;
 
-const MAX_CONNECTIONS: usize = 8;
+pub(crate) const MAX_CONNECTIONS: usize = 8;
 const MAX_HEAD: usize = 8 * 1024;
 /// Enough for a certificate.
 const MAX_UNPAIRED_BODY: usize = 8 * 1024;
@@ -51,13 +51,12 @@ pub fn serve(listener: TcpListener, service: Arc<Service>) {
             thread::sleep(Duration::from_millis(100));
             continue;
         };
-        if open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
-            open.fetch_sub(1, Ordering::SeqCst);
+        let Some(slot) = Slot::take(&open, MAX_CONNECTIONS) else {
             continue;
-        }
-        let (service, done) = (service.clone(), Slot(open.clone()));
+        };
+        let service = service.clone();
         thread::spawn(move || {
-            let _done = done;
+            let _slot = slot;
             // Failures here are the other side's: a refused certificate, or a
             // connection that ended early.
             let _ = handle(stream, &service);
@@ -66,7 +65,14 @@ pub fn serve(listener: TcpListener, service: Arc<Service>) {
 }
 
 /// Frees a connection's place, even after a panic.
-struct Slot(Arc<AtomicUsize>);
+pub(crate) struct Slot(Arc<AtomicUsize>);
+
+impl Slot {
+    pub fn take(open: &Arc<AtomicUsize>, limit: usize) -> Option<Self> {
+        let slot = Self(open.clone());
+        (open.fetch_add(1, Ordering::SeqCst) < limit).then_some(slot)
+    }
+}
 
 impl Drop for Slot {
     fn drop(&mut self) {
@@ -107,7 +113,7 @@ fn exchange(
 }
 
 /// The inner error is an answer for the other side.
-fn read_request(stream: &mut impl Read) -> io::Result<Result<Request, Response>> {
+pub(crate) fn read_request(stream: &mut impl Read) -> io::Result<Result<Request, Response>> {
     let mut data = Vec::new();
     let mut buffer = [0; 4096];
     loop {
@@ -161,9 +167,10 @@ fn read_request(stream: &mut impl Read) -> io::Result<Result<Request, Response>>
     }
 }
 
-fn reason(status: u16) -> &'static str {
+pub(crate) fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        302 => "Found",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
@@ -173,13 +180,13 @@ fn reason(status: u16) -> &'static str {
 }
 
 /// A connection with a limit on its whole life, not just on each read.
-struct Timed {
+pub(crate) struct Timed {
     stream: TcpStream,
     until: Instant,
 }
 
 impl Timed {
-    fn new(stream: TcpStream) -> io::Result<Self> {
+    pub fn new(stream: TcpStream) -> io::Result<Self> {
         stream.set_nodelay(true)?;
         Ok(Self {
             stream,
@@ -196,7 +203,7 @@ impl Timed {
     }
 
     /// Says that nothing more is coming, then waits for the other side to close.
-    fn finish(&mut self) {
+    pub fn finish(&mut self) {
         self.until = self.until.min(Instant::now() + Duration::from_secs(2));
         let _ = self.stream.shutdown(Shutdown::Write);
         let mut ignored = [0; 1024];

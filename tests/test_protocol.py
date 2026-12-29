@@ -36,6 +36,13 @@ async def ready(client: FrameClient):
     raise AssertionError("still drawing")
 
 
+async def pair(hass, frame) -> FrameClient:
+    """Pair, and wait for the message that asks for a photo."""
+    client = await FrameClient.from_entry(hass, await frame.pair(hass))
+    await ready(client)
+    return client
+
+
 def crc(picture: bytes) -> str:
     return f"{int.from_bytes(picture[4:8], 'little'):08x}"
 
@@ -47,6 +54,7 @@ async def test_pair_and_draw(hass, frame):
     assert (pairing.info["width"], pairing.info["height"]) == (WIDTH, HEIGHT)
     client = await FrameClient.from_entry(hass, await pairing.pair(code))
     assert (await client.info())["paired"] is True
+    assert (await ready(client)).crc is None
 
     await client.show(RED)
     assert await ready(client) == replace(
@@ -56,15 +64,15 @@ async def test_pair_and_draw(hass, frame):
 
     # The same picture isn't drawn again, also after a restart.
     await client.show(RED)
-    await frame.drawn_count(2)
+    await frame.drawn_count(3)
     await frame.restart()
     assert (await ready(client)).crc == crc(RED)
     await client.show(RED)
-    await frame.drawn_count(2)
+    await frame.drawn_count(3)
 
 
 async def test_refuses_bad_pictures_and_requests(hass, frame):
-    client = await FrameClient.from_entry(hass, await frame.pair(hass))
+    client = await pair(hass, frame)
     damaged = bytearray(RED)
     damaged[1000] ^= 1
     for picture in (bytes(damaged), RED[:-1], RED + b"\0", b""):
@@ -73,12 +81,13 @@ async def test_refuses_bad_pictures_and_requests(hass, frame):
         assert type(error.value) is FrameError  # 400, not a refusal
     with pytest.raises(FrameRefusedError):
         await client.send_pairing("start", message=b"")
-    await frame.drawn_count(1)
+    await frame.drawn_count(2)
 
 
 async def test_busy_while_drawing(hass, frame):
-    client = await FrameClient.from_entry(hass, await frame.pair(hass))
+    client = await pair(hass, frame)
     await frame.restart(seconds=0.5)
+    await ready(client)
     await client.show(RED)
     assert (await client.status()).state == "updating"
     with pytest.raises(FrameBusyError):
@@ -89,7 +98,7 @@ async def test_busy_while_drawing(hass, frame):
 
 
 async def test_failed_drawing_is_reported(hass, frame):
-    client = await FrameClient.from_entry(hass, await frame.pair(hass))
+    client = await pair(hass, frame)
     (frame.screen / "fail").touch()
     await client.show(RED)
     status = await ready(client)
@@ -235,6 +244,7 @@ async def test_unreachable_is_not_refused(hass, frame):
 async def test_unpairing_shows_a_code_and_changes_the_certificate(hass, frame):
     data = await frame.pair(hass)
     client = await FrameClient.from_entry(hass, data)
+    await ready(client)
     await client.show(RED)
     await ready(client)
     await client.unpair()
@@ -248,6 +258,7 @@ async def test_unpairing_shows_a_code_and_changes_the_certificate(hass, frame):
 async def test_fifth_quick_start_opens_pairing_mode(hass, frame):
     old = await frame.pair(hass)
     client = await FrameClient.from_entry(hass, old)
+    await ready(client)
     await client.show(RED)
     await ready(client)
 
@@ -255,7 +266,7 @@ async def test_fifth_quick_start_opens_pairing_mode(hass, frame):
     for _ in range(3):
         await frame.restart()
         assert (await ready(client)).crc == crc(RED)
-    await frame.drawn_count(2)
+    await frame.drawn_count(3)
     await frame.restart(pairing_mode=1.5)
     code = await frame.code()
     with pytest.raises(FrameRefusedError):
@@ -277,7 +288,9 @@ async def test_fifth_quick_start_opens_pairing_mode(hass, frame):
         await ready(client)
     await frame.restart(pairing_mode=60)
     assert await frame.code() != code
-    new = await FrameClient.from_entry(hass, await frame.pair(hass))
+    new = await pair(hass, frame)
+    # The last photo stays until the new Home Assistant sends one.
+    assert (await ready(new)).crc == crc(RED)
     await new.show(BLUE)
     await ready(new)
     await frame.restart()
@@ -287,7 +300,7 @@ async def test_fifth_quick_start_opens_pairing_mode(hass, frame):
 
 
 async def test_a_long_start_resets_the_count(hass, frame):
-    client = await FrameClient.from_entry(hass, await frame.pair(hass))
+    client = await pair(hass, frame)
     for _ in range(2):
         await frame.restart()
     await frame.restart(quick_start=0.2)  # the fourth
@@ -301,7 +314,7 @@ async def test_a_long_start_resets_the_count(hass, frame):
 
 
 async def test_power_cut_while_drawing(hass, frame):
-    client = await FrameClient.from_entry(hass, await frame.pair(hass))
+    client = await pair(hass, frame)
     await client.show(RED)
     await ready(client)
     await frame.restart(seconds=0.5)
@@ -312,8 +325,18 @@ async def test_power_cut_while_drawing(hass, frame):
     assert frame.drawn[-1] == RED
 
 
+async def test_power_cut_after_pairing(hass, frame):
+    """The code must not stay on the screen."""
+    client = await pair(hass, frame)
+    drawn = len(frame.drawn)
+    await frame.restart()
+    await ready(client)
+    assert len(frame.drawn) == drawn + 1
+    assert not (frame.screen / "code").exists()
+
+
 async def test_a_slow_client_does_not_block_others(hass, frame):
-    client = await FrameClient.from_entry(hass, await frame.pair(hass))
+    client = await pair(hass, frame)
     open_connections = [
         await asyncio.open_connection(frame.host, frame.port) for _ in range(5)
     ]

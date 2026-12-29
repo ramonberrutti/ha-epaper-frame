@@ -44,14 +44,7 @@
     }
   },
   "entity": {
-    "button": { "next_photo": { "name": "Next photo" } },
     "image": { "current_photo": { "name": "Current photo" } },
-    "select": {
-      "source": {
-        "name": "Source",
-        "state": { "surprise": "Surprise me", "family": "Family photos" }
-      }
-    },
     "sensor": {
       "status": {
         "name": "Status",
@@ -62,16 +55,19 @@
     }
   },
   "exceptions": {
-    "no_such_photo": { "message": "There is no photo called {photo} in the frame folder." }
+    "cannot_read": { "message": "Can't read {photo}." },
+    "not_a_file": { "message": "{photo} isn't a file on Home Assistant. Choose an uploaded photo, or an image or camera entity." },
+    "path_not_allowed": { "message": "{photo} isn't a full path in a folder that Home Assistant may read, such as /media." },
+    "too_large": { "message": "{photo} is larger than 50 MB." }
   },
   "services": {
     "show_photo": {
       "name": "Show photo",
-      "description": "Shows a particular photo until the next change.",
+      "description": "Shows a photo until you ask for another one.",
       "fields": {
         "photo": {
           "name": "Photo",
-          "description": "The file's name inside the frame folder in Media. It can be in a subfolder."
+          "description": "A JPEG, PNG or WebP photo from Media, or an image or camera entity. In YAML, it can also be a path such as /media/rain.jpg."
         }
       }
     }

@@ -1,6 +1,6 @@
 # E-ink photo frame spec
 
-The frame shows a new photo once or twice a day, and Home Assistant is the only thing its recipient ever uses to control it. This spec is written to be handed to Claude Code. Build one phase at a time and stop at each phase's check.
+The frame shows the photo that Home Assistant gives it, and Home Assistant is the only thing its recipient ever uses to control it. This spec is written to be handed to Claude Code. Build one phase at a time and stop at each phase's check.
 
 ## Decided
 
@@ -11,19 +11,18 @@ The frame shows a new photo once or twice a day, and Home Assistant is the only 
 - Raspberry Pi Zero 2 W with the Pimoroni Inky Impression 7.3" (Spectra 6, 800x480, six colours)
 - Horizontal, with the four buttons ignored because the IKEA frame hides them
 - Vertical photos shown whole, with white at the sides
-- Home Assistant OS, with one or two photos per day, at times set in a Home Assistant automation (9:00 and 18:00 to start with)
-- The integration only chooses and shows photos. When and why is left to automations, which can also ask for a particular photo
+- Home Assistant OS, with one or two photos per day
+- The integration receives a photo, converts it and shows it. It never chooses one. Which photo, when and why is left to automations
 - The integration is called `epaper_frame`
 - One new private GitHub repository that may be made public later
 - Recovery without buttons: plugging the frame in and out starts pairing mode, and a missing Wi-Fi starts Wi-Fi setup. If nobody uses them, the old settings come back
 
 ## Still open
 
-Everything else here is a proposal. These choices change what gets built:
+Everything else here is a proposal. This choice changes what gets built:
 
 | Question | Proposal | Needed before |
 | --- | --- | --- |
-| Which photo sources? | Family photos, plus Wikipedia picture of the day | Phase 3 |
 | Minimal Linux on the Pi, or an ESP32? | Decide once the frame works | Phase 4 |
 
 ## How it fits together
@@ -33,10 +32,9 @@ The integration runs inside Home Assistant and does all the work with photos. Th
 ```mermaid
 flowchart LR
   subgraph HA[Home Assistant OS]
-    M[Media folder] --> I[Frame integration, Python]
+    A[Automation or person] -- photo --> I[Frame integration, Python]
     I <--> D[Dashboard]
   end
-  W[Wikipedia] --> I
   subgraph F[Raspberry Pi, or ESP32]
     P[Frame program, Rust] -- SPI --> S[Inky Impression 7.3]
   end
@@ -91,7 +89,7 @@ The frame announces itself with mDNS, the same method printers and Chromecasts u
 5. The frame checks the proof, closes pairing and answers with its own proof. It holds the new certificate for 60 seconds, without saving it yet.
 6. Home Assistant checks that proof and saves the frame's certificate.
 7. Home Assistant reconnects with mutual TLS. Pairing counts as finished only when that works, and then the frame saves the certificate. If it doesn't happen in time, the frame shows a new code, so a lost answer can't leave it paired with nobody.
-8. The first photo replaces the code on the screen.
+8. The frame says that it is connected and asks for a photo, or brings back the last one if it was paired before.
 
 - After five wrong codes, the frame creates a new code and redraws the screen. A code works only once it is on the screen.
 - Removing the frame from Home Assistant unpairs it, and it shows a new code.
@@ -155,10 +153,12 @@ This handles a new router, a new network name or a changed password.
 1. After it is plugged in, the frame tries the saved Wi-Fi for 5 minutes. A missing network and a refused password are treated the same way.
 2. If that fails, it opens its own Wi-Fi network. The screen shows the network name, a random eight-digit password and a QR code for joining with a phone.
 3. The phone opens a small page to choose the home Wi-Fi and type its password.
-4. The frame tries the new Wi-Fi. If it works, it replaces the old one. If not, the page asks again.
+4. The frame tries the new Wi-Fi. If it works, it replaces the one chosen on this page before. If not, the page asks again.
 5. If nobody finishes within 10 minutes, the frame goes back to the saved Wi-Fi and redraws the last photo.
 
 - This starts only after plugging in. If Wi-Fi disappears while the frame is running, the photo stays up and the frame keeps trying quietly.
+- Wi-Fi details that were set up in another way, such as on the SD card, are never deleted. The one chosen on the page has priority.
+- The page is plain HTTP, but only the frame's own network can open it, and that is encrypted with the password on the screen.
 - It happens once per start. After a power cut, a slow router therefore causes at most one setup screen, and the photo comes back by itself.
 - A frame with no saved Wi-Fi stays in setup until it gets one.
 - Changing the Wi-Fi doesn't affect pairing. Home Assistant finds the frame again by its ID.
@@ -179,16 +179,14 @@ This handles a lost or replaced Home Assistant.
 
 ## Changing the photo
 
-This runs whenever a person or an automation presses Next photo. The `epaper_frame.show_photo` action does the same with a named photo.
+This runs whenever a person or an automation uses the `epaper_frame.show_photo` action.
 
 ```mermaid
 sequenceDiagram
-  participant S as Photo source
+  participant A as Automation or person
   participant H as Home Assistant
   participant F as Frame
-  Note over H: Next photo pressed
-  H->>S: Asks for the next photo
-  S->>H: Photo file
+  A->>H: show_photo, with a photo
   Note over H: Fits it, converts to six colours
   H->>F: PUT /image
   F->>H: Received without errors
@@ -237,28 +235,27 @@ The integration creates one device with these entities:
 | Entity | Type | What it does |
 | --- | --- | --- |
 | Current photo | `image` | Shows the photo now on the frame, as a JPEG |
-| Next photo | `button` | Changes the photo now |
-| Source | `select` | Surprise me, Family photos, or Wikipedia |
 | Status | `sensor` | Ready, Updating, or Problem |
-| Photo info | `sensor` | Title, author and licence |
+| Photo info | `sensor` | Title, and what to ask for to show the same photo again |
 | Last changed | `sensor` | When the photo last changed |
 
-- The recipient's dashboard shows only the current photo, Next photo and Source.
 - Saturation and 180-degree rotation are settings in the integration.
-- A Home Assistant automation presses Next photo at the chosen times. The integration has no schedule of its own.
-- The `epaper_frame.show_photo` action shows a named file from the `frame` folder, such as `special/rain.jpg`. Automations can use it, for example when it rains. It adds no entity, and refuses names that lead outside the folder.
-- Photos in subfolders of `frame` never join the normal rotation. They appear only through that action, and stay until the next change.
+- The integration has no schedule, no list of photos and no folder of its own.
+- Redraw the current photo after a change of these settings. Keep a copy of the original for that.
 - If the frame doesn't answer, its entities show as unavailable.
 - Show the owner any other Home Assistant change before applying it.
 
-## Choosing and preparing a photo, in the integration
+## Receiving and preparing a photo, in the integration
 
-**Choosing**
+**Receiving**
 
-- A new family photo is shown at the next change, then joins the random pool.
-- No photo repeats until the whole pool has been shown. Remember this across restarts.
-- "Surprise me" picks at random from all sources.
-- If a source fails, use a photo saved earlier. If nothing is available, leave the current photo up.
+Home Assistant's actions carry only text, so an automation can't pass the raw photo itself. It passes a reference in Home Assistant's own form, and the integration reads the photo at once:
+
+- A file in Media, chosen in the editor or written as `media-source://media_source/local/rain.jpg`
+- An `image` or `camera` entity, whose picture arrives as raw data without any file
+- A path in a folder that Home Assistant may read, such as `/media/rain.jpg`. Refuse any other path
+
+If a photo can't be used, the action fails with the reason, and the current photo stays up. Accept JPEG, PNG and WebP, up to 50 MB and 50 megapixels.
 
 **Preparing**
 
@@ -266,7 +263,7 @@ The integration creates one device with these entities:
 - Crop horizontal photos to fill 800x480. Show vertical ones whole, with white at the sides.
 - Convert to the six colours with Floyd-Steinberg dithering, as Pimoroni's driver does. Make saturation a setting.
 - Offer a 180-degree rotation setting, in case the panel is mounted upside down.
-- A refresh takes 20 to 35 seconds. Extra Next photo presses during a refresh count as one.
+- A refresh takes 20 to 35 seconds. If more photos are asked for during a refresh, only the newest one follows.
 
 ## Screen driver, on the Pi
 
@@ -290,21 +287,6 @@ Port Pimoroni's MIT-licensed [inky\_e673.py](https://github.com/pimoroni/inky/bl
 
 Write the driver against Rust's `embedded-hal` interfaces, not Linux directly, so the same driver can be reused on an ESP32.
 
-## Photo sources
-
-Each source is a separate Python module with the same interface, so adding or removing one leaves the rest alone.
-
-**Family photos.** The owner uploads to a `frame` folder in Home Assistant's Media section. The integration reads that folder directly and never changes it.
-
-- Uploading needs an administrator account, and each file can be at most 20 MB.
-- Accept JPEG, PNG and WebP. iPhone HEIC files need an extra decoder, so skip them at first and say so in Status.
-
-**Wikipedia.** Use the picture of the day from the [featured content API](https://api.wikimedia.org/wiki/Feed_API/Reference/Featured_content), choosing a random past date for variety.
-
-- The response includes the image, a thumbnail, the author, the licence and a description. Handle days with no picture and days with a video.
-- Send a generic User-Agent with no personal details.
-- This has been checked against the documentation only. Make one real request before building on it, and confirm whether it needs an access token.
-
 ## Build phases
 
 The frame can be given after phase 3. Phase 4 is optional and changes only what is inside the frame.
@@ -326,19 +308,17 @@ Test the integration on a separate Home Assistant first. Ask the owner before in
 - [x] Typing the address by hand also works
 - [x] A wrong code or a swapped certificate is refused, and five failures produce a new code
 - [x] Connections with no certificate or the wrong one are refused, and Home Assistant refuses a fake frame
-- [ ] Next photo works from a phone, and Current photo matches the frame
-- [ ] An automation changes the photo at the chosen times
-- [ ] An automation can show a named photo from a subfolder
+- [ ] Showing a photo works from a phone, and Current photo matches the frame
+- [ ] An automation shows a photo at a chosen time
 - [ ] Everything recovers after restarting the Pi or Home Assistant, and after the frame's address changes
 - [x] Restarting the Pi doesn't redraw a picture already on the screen
 - [x] Removing the frame from Home Assistant brings back a code
 - [x] The fifth quick start opens pairing mode, and an unused one restores the old pairing and photo
 
-### Phase 3: photo sources and daily use
+### Phase 3: any photo, and daily use
 
-- [ ] A new family photo appears at the next change
-- [ ] Wikipedia works, including a day with no usable picture
-- [ ] With the internet off, saved photos still rotate
+- [x] The action accepts a file in Media, an image or camera entity, and a path
+- [x] A photo that can't be used gives a clear error, and the current one stays
 - [ ] Home Assistant stays responsive while a large photo is processed
 - [ ] The frame runs for a week with nobody touching it
 - [ ] With the home Wi-Fi renamed, a phone can connect the frame to the new one, and it is still paired

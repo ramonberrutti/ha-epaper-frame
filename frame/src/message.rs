@@ -1,4 +1,6 @@
-//! The pairing screen, drawn with letters stored as simple bitmaps.
+//! The frame's own messages, drawn with letters stored as simple bitmaps.
+
+use qrcodegen::{QrCode, QrCodeEcc};
 
 use crate::picture::{Colour, HEIGHT, PIXEL_COUNT, WIDTH, encode};
 
@@ -15,11 +17,65 @@ pub fn pairing_code(name: &str, code: &str) -> Vec<u8> {
     encode(&pixels)
 }
 
-/// Writes one centred line. Each bitmap dot becomes a square of `scale` pixels.
+/// A picture file that says that the frame waits for its first photo.
+pub fn paired(name: &str) -> Vec<u8> {
+    let mut pixels = vec![Colour::White; PIXEL_COUNT];
+    write(&mut pixels, &name.to_uppercase(), 60, 5);
+    write(&mut pixels, "CONNECTED", 200, 10);
+    write(&mut pixels, "CHOOSE A PHOTO IN HOME ASSISTANT", 385, 4);
+    encode(&pixels)
+}
+
+/// A picture file that explains how to join the frame's own Wi-Fi.
+pub fn wifi_setup(network: &str, password: &str) -> Vec<u8> {
+    const LEFT: usize = 390;
+    let mut pixels = vec![Colour::White; PIXEL_COUNT];
+    write(&mut pixels, "CONNECT ME TO WI-FI", 36, 6);
+    draw_qr(
+        &mut pixels,
+        &format!("WIFI:T:WPA;S:{network};P:{password};;"),
+    );
+    for (text, top, scale) in [
+        ("1. SCAN WITH A PHONE,", 124, 3),
+        ("OR JOIN THIS NETWORK:", 152, 3),
+        (network, 192, 6),
+        ("PASSWORD:", 256, 3),
+        (password, 288, 6),
+        ("2. A PAGE OPENS, OR", 368, 3),
+        ("GO TO HTTP://10.42.0.1", 396, 3),
+    ] {
+        write_at(&mut pixels, text, LEFT, top, scale);
+    }
+    encode(&pixels)
+}
+
+/// Draws a QR code on the left. It needs white space around it.
+fn draw_qr(pixels: &mut [Colour], text: &str) {
+    const SPACE: usize = 330;
+    const CORNER: (usize, usize) = (40, 112);
+    let Ok(code) = QrCode::encode_text(text, QrCodeEcc::Medium) else {
+        return; // Only a text that is much too long.
+    };
+    let size = code.size() as usize;
+    let scale = SPACE / size;
+    for y in 0..size * scale {
+        for x in 0..size * scale {
+            if code.get_module((x / scale) as i32, (y / scale) as i32) {
+                pixels[(CORNER.1 + y) * WIDTH + CORNER.0 + x] = Colour::Black;
+            }
+        }
+    }
+}
+
+/// Writes one centred line.
 fn write(pixels: &mut [Colour], text: &str, top: usize, scale: usize) {
+    let width = (text.chars().count() * (LETTER_WIDTH + 1) * scale).saturating_sub(scale);
+    write_at(pixels, text, WIDTH.saturating_sub(width) / 2, top, scale);
+}
+
+/// Each bitmap dot becomes a square of `scale` pixels.
+fn write_at(pixels: &mut [Colour], text: &str, left: usize, top: usize, scale: usize) {
     let step = (LETTER_WIDTH + 1) * scale;
-    let width = (text.chars().count() * step).saturating_sub(scale);
-    let left = WIDTH.saturating_sub(width) / 2;
     for (i, letter) in text.chars().enumerate() {
         let columns = bitmap(letter);
         for y in 0..LETTER_HEIGHT * scale {
@@ -73,6 +129,10 @@ fn bitmap(letter: char) -> [u8; LETTER_WIDTH] {
         'Y' => [0x07, 0x08, 0x70, 0x08, 0x07],
         'Z' => [0x61, 0x51, 0x49, 0x45, 0x43],
         '-' => [0x08; LETTER_WIDTH],
+        '.' => [0x00, 0x60, 0x60, 0x00, 0x00],
+        ',' => [0x00, 0x50, 0x30, 0x00, 0x00],
+        ':' => [0x00, 0x36, 0x36, 0x00, 0x00],
+        '/' => [0x20, 0x10, 0x08, 0x04, 0x02],
         _ => [0; LETTER_WIDTH],
     }
 }
@@ -93,5 +153,6 @@ mod tests {
     #[test]
     fn long_names_do_not_fail() {
         decode(&pairing_code(&"W".repeat(200), "012345")).unwrap();
+        decode(&wifi_setup(&"W".repeat(32), &"8".repeat(63))).unwrap();
     }
 }

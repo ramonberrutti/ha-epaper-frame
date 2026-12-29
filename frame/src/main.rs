@@ -2,6 +2,7 @@
 
 #[cfg(target_os = "linux")]
 mod linux;
+mod simulated_wifi;
 
 use std::error::Error;
 use std::fs::{self, File};
@@ -15,10 +16,13 @@ use std::time::Duration;
 
 use epaper_frame::announce::Announcer;
 use epaper_frame::http;
+use epaper_frame::nmcli::NetworkManager;
 use epaper_frame::picture::{FILE_BYTES, encode, test_pattern};
 use epaper_frame::screen::{Draw, Item, Screen};
 use epaper_frame::service::{Limits, Service};
 use epaper_frame::store::Store;
+use epaper_frame::wifi::{self, Network};
+use simulated_wifi::SimulatedWifi;
 
 const USAGE: &str = "\
 Usage: epaper-frame <command>
@@ -95,13 +99,23 @@ fn run(draw: Draw) -> Result<()> {
         .or_else(|_| TcpListener::bind(("0.0.0.0", port)))
         .map_err(|e| format!("cannot use port {port}: {e}"))?;
 
+    let boot = boot_id();
     let store = Store::open(folder)?;
     let screen = Screen::start(store.clone(), draw)?;
-    let service =
-        Service::new(store, screen, &boot_id(), limits()).map_err(|e| -> Box<dyn Error> { e })?;
+    let service = Service::new(store.clone(), screen, &boot, limits())
+        .map_err(|e| -> Box<dyn Error> { e })?;
     let service = Arc::new(service);
     let server = service.clone();
     thread::spawn(move || http::serve(listener, server));
+
+    if let Some(network) = network(&store)? {
+        let service = service.clone();
+        thread::spawn(move || {
+            if let Err(e) = wifi::check(&*network, &service, &store, &boot, wifi_limits()) {
+                eprintln!("Problem with the Wi-Fi: {e}");
+            }
+        });
+    }
 
     let silent = is_simulated() && std::env::var_os("SIMULATE_SILENT").is_some();
     let announcer = (!silent).then(|| Announcer::new(port)).transpose()?;
@@ -131,14 +145,39 @@ fn is_simulated() -> bool {
     std::env::args().nth(1).as_deref() == Some("simulate")
 }
 
+/// The simulator has no Wi-Fi unless a test gives it one.
+fn network(store: &Store) -> Result<Option<Box<dyn Network>>> {
+    if !is_simulated() {
+        return Ok(Some(Box::new(NetworkManager::new(store.clone()))));
+    }
+    let Some(folder) = std::env::var_os("SIMULATE_WIFI") else {
+        return Ok(None);
+    };
+    let address = std::env::var("SIMULATE_PAGE")?.parse()?;
+    Ok(Some(Box::new(SimulatedWifi {
+        folder: folder.into(),
+        address,
+    })))
+}
+
+/// A time that a test asked for.
+fn seconds(name: &str) -> Option<Duration> {
+    let seconds = std::env::var(name).ok()?.parse().ok()?;
+    Some(Duration::from_secs_f32(seconds))
+}
+
+fn wifi_limits() -> wifi::Limits {
+    let mut limits = wifi::Limits::default();
+    if is_simulated() {
+        limits.wait = seconds("SIMULATE_WIFI_WAIT").unwrap_or(limits.wait);
+        limits.setup = seconds("SIMULATE_WIFI_SETUP").unwrap_or(limits.setup);
+    }
+    limits
+}
+
 /// The simulator can shorten the waits, for tests.
 fn limits() -> Limits {
     let mut limits = Limits::default();
-    let seconds = |name| {
-        Some(Duration::from_secs_f32(
-            std::env::var(name).ok()?.parse().ok()?,
-        ))
-    };
     if is_simulated() {
         limits.quick_start = seconds("SIMULATE_QUICK_START").unwrap_or(limits.quick_start);
         limits.pairing_mode = seconds("SIMULATE_PAIRING_MODE").unwrap_or(limits.pairing_mode);
@@ -148,8 +187,9 @@ fn limits() -> Limits {
 }
 
 /// Stands in for the screen: takes a while, then saves the picture. The file
-/// `code` holds the pairing code while it is shown. Creating a file called
-/// `fail` makes drawing fail.
+/// `code` holds the pairing code while it is shown, and `wifi` the name and
+/// password of the frame's own network. Creating a file called `fail` makes
+/// drawing fail.
 fn simulate(folder: &Path, item: &Item) -> Result<()> {
     let seconds = std::env::var("SIMULATE_SECONDS").ok();
     let seconds = seconds.and_then(|s| s.parse().ok()).unwrap_or(20.0);
@@ -162,15 +202,20 @@ fn simulate(folder: &Path, item: &Item) -> Result<()> {
         .filter(|name| name.ends_with(".epf"))
         .count();
     fs::write(folder.join(format!("{count:04}.epf")), item.file())?;
-    let code = folder.join("code");
-    match item {
-        Item::Code { code: digits, .. } => {
+    let (code, wifi) = match item {
+        Item::Code { code, .. } => (Some(code.clone()), None),
+        Item::WifiSetup { network, password } => (None, Some(format!("{network}\n{password}"))),
+        Item::Paired { .. } | Item::Photo(_) => (None, None),
+    };
+    for (name, text) in [("code", code), ("wifi", wifi)] {
+        let path = folder.join(name);
+        if let Some(text) = text {
             // In one step, so that a test can't read half of it.
-            fs::write(folder.join("code.tmp"), digits)?;
-            fs::rename(folder.join("code.tmp"), code)?;
+            fs::write(folder.join("new.tmp"), text)?;
+            fs::rename(folder.join("new.tmp"), path)?;
+        } else if path.exists() {
+            fs::remove_file(path)?;
         }
-        Item::Photo(_) if code.exists() => fs::remove_file(code)?,
-        Item::Photo(_) => {}
     }
     Ok(())
 }

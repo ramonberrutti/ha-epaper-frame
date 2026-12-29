@@ -4,7 +4,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
-use crate::message::pairing_code;
+use crate::message;
 use crate::picture::stored_crc;
 use crate::store::Store;
 
@@ -20,6 +20,14 @@ pub enum Item {
         name: String,
         code: String,
     },
+    /// Paired, but no photo has been chosen yet.
+    Paired {
+        name: String,
+    },
+    WifiSetup {
+        network: String,
+        password: String,
+    },
     /// A complete picture file that has been checked.
     Photo(Vec<u8>),
 }
@@ -27,7 +35,9 @@ pub enum Item {
 impl Item {
     pub fn file(&self) -> Vec<u8> {
         match self {
-            Self::Code { name, code } => pairing_code(name, code),
+            Self::Code { name, code } => message::pairing_code(name, code),
+            Self::Paired { name } => message::paired(name),
+            Self::WifiSetup { network, password } => message::wifi_setup(network, password),
             Self::Photo(file) => file.clone(),
         }
     }
@@ -37,7 +47,8 @@ pub type Draw = Box<dyn FnMut(&Item) -> Result<(), String> + Send>;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Shown {
-    Unknown,
+    /// Nothing that matters later.
+    Other,
     Code(String),
     Photo(u32),
 }
@@ -68,7 +79,7 @@ impl Screen {
         let shown = store
             .read(SHOWN)?
             .and_then(|text| u32::from_str_radix(std::str::from_utf8(&text).ok()?, 16).ok())
-            .map_or(Shown::Unknown, Shown::Photo);
+            .map_or(Shown::Other, Shown::Photo);
         let state = State {
             next: None,
             drawing: false,
@@ -89,20 +100,22 @@ impl Screen {
         self.shared.1.notify_all();
     }
 
-    /// Brings the last photo back, unless it is already there.
-    pub fn restore_photo(&self) {
+    /// Brings the last photo back, unless it is already there. Returns whether
+    /// there is one.
+    pub fn restore_photo(&self) -> bool {
         let last = self.store.read(LAST).unwrap_or_else(|e| {
             eprintln!("Cannot read the last photo: {e}");
             None
         });
         let Some(file) = last.filter(|file| crate::picture::decode(file).is_ok()) else {
-            return;
+            return false;
         };
         let mut state = self.state();
         if state.drawing || state.next.is_some() || state.shown != Shown::Photo(stored_crc(&file)) {
             state.next = Some(Item::Photo(file));
             self.shared.1.notify_all();
         }
+        true
     }
 
     pub fn forget_photo(&self) {
@@ -133,7 +146,7 @@ impl Screen {
         self.shared.0.lock().unwrap()
     }
 
-    /// Nobody would send a pairing code again, so that gets more chances.
+    /// Nobody would send the frame's own messages again, so they get more chances.
     fn draw(&self, draw: &mut Draw, item: &Item) -> Result<(), String> {
         let mut result = draw(item);
         for _ in 0..2 {
@@ -156,7 +169,7 @@ impl Screen {
                 state = self.shared.1.wait(state).unwrap();
             };
             state.drawing = true;
-            state.shown = Shown::Unknown;
+            state.shown = Shown::Other;
             drop(state);
 
             // Forget first, so a power cut while drawing causes a redraw.
@@ -181,6 +194,7 @@ impl Screen {
                     state.shown = match item {
                         Item::Code { code, .. } => Shown::Code(code),
                         Item::Photo(file) => Shown::Photo(stored_crc(&file)),
+                        Item::Paired { .. } | Item::WifiSetup { .. } => Shown::Other,
                     };
                 }
                 Err(e) => {

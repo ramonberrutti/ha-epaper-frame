@@ -82,6 +82,8 @@ struct State {
     mode: Mode,
     /// When this start stops being a quick one.
     settled: Option<Instant>,
+    /// Wi-Fi setup is using the screen.
+    setup: bool,
 }
 
 pub struct Service {
@@ -94,7 +96,7 @@ pub struct Service {
     state: Mutex<State>,
 }
 
-type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 impl Service {
     /// `boot` must be different each time the device starts.
@@ -132,6 +134,7 @@ impl Service {
                 own,
                 mode: Mode::Paired(vec![]), // replaced below
                 settled: (starts > 0 && !quick).then_some(now + limits.quick_start),
+                setup: false,
             }),
         };
         let mut state = service.state();
@@ -139,7 +142,7 @@ impl Service {
             Some(certificate) if !quick => {
                 state.mode = Mode::Paired(certificate);
                 // After a power cut or an unused pairing mode.
-                service.screen.restore_photo();
+                service.show_paired();
             }
             saved => {
                 let ends = saved.map(|_| now + limits.pairing_mode);
@@ -177,11 +180,57 @@ impl Service {
         }
     }
 
+    /// The name of the frame's own Wi-Fi. In capitals, like the letters on the
+    /// screen, so that it can be copied exactly.
+    pub fn network_name(&self) -> String {
+        format!("FRAME-{}", self.id[..4].to_uppercase())
+    }
+
+    /// Lends the screen to Wi-Fi setup.
+    pub fn begin_setup(&self, network: &str, password: &str) {
+        self.state().setup = true;
+        self.screen.show(Item::WifiSetup {
+            network: network.into(),
+            password: password.into(),
+        });
+    }
+
+    /// Brings back what the screen should show. `online` tells whether there is
+    /// a new Wi-Fi.
+    pub fn end_setup(&self, online: bool) -> Result<()> {
+        let mut state = self.state();
+        state.setup = false;
+        let old = self.store.read(HOME_ASSISTANT)?;
+        state.mode = match old {
+            // Pairing needs a network, so without one the old pairing is best.
+            Some(old) if !online || !matches!(state.mode, Mode::Pairing(_)) => Mode::Paired(old),
+            old => {
+                let ends = old.map(|_| Instant::now() + self.limits.pairing_mode);
+                Mode::Pairing(self.new_code(ends)?)
+            }
+        };
+        if matches!(state.mode, Mode::Paired(_)) {
+            self.show_paired();
+        }
+        Ok(())
+    }
+
+    fn show_paired(&self) {
+        if !self.screen.restore_photo() {
+            self.screen.show(Item::Paired {
+                name: self.name.clone(),
+            });
+        }
+    }
+
     fn try_tick(&self, now: Instant) -> Result<()> {
         let mut state = self.state();
         if state.settled.is_some_and(|t| now >= t) {
             state.settled = None;
             store::reset_starts(&self.store, &self.boot)?;
+        }
+        if state.setup {
+            return Ok(());
         }
         if let Mode::Trial {
             until, mode_ends, ..
@@ -197,7 +246,7 @@ impl Service {
             && let Some(old) = self.store.read(HOME_ASSISTANT)?
         {
             state.mode = Mode::Paired(old);
-            self.screen.restore_photo();
+            self.show_paired();
         }
         Ok(())
     }
@@ -224,10 +273,14 @@ impl Service {
             ) if current == used => true,
             _ => return Ok(Response::error(403, "not allowed")),
         };
+        if state.setup {
+            return Ok(Response::error(409, "Wi-Fi setup is in progress"));
+        }
         if let Mode::Trial { certificate, .. } = &state.mode {
             let certificate = certificate.clone();
             self.store.write(HOME_ASSISTANT, &certificate)?;
             state.mode = Mode::Paired(certificate);
+            self.show_paired();
         }
 
         Ok(match (&*request.method, &*request.path) {
@@ -367,7 +420,7 @@ impl Service {
     }
 }
 
-fn random() -> Result<u64> {
+pub fn random() -> Result<u64> {
     let mut bytes = [0; 8];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
     Ok(u64::from_ne_bytes(bytes))

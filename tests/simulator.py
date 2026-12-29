@@ -27,8 +27,10 @@ class Frame:
         self.settings: dict[str, str] = {}
         self._process: subprocess.Popen | None = None
 
-    def plug_in(self, **settings: float) -> None:
-        """Settings: seconds, quick_start, pairing_mode, attempt."""
+    def plug_in(self, **settings: object) -> None:
+        """Settings: seconds, quick_start, pairing_mode, attempt, wifi, page,
+        wifi_wait, wifi_setup.
+        """
         self.settings |= {f"SIMULATE_{k.upper()}": str(v) for k, v in settings.items()}
         self._process = subprocess.Popen(
             [PROGRAM, "simulate", self.screen],
@@ -48,7 +50,7 @@ class Frame:
             self._process.wait()
             self._process = None
 
-    async def restart(self, **settings: float) -> None:
+    async def restart(self, **settings: object) -> None:
         self.unplug()
         self.plug_in(**settings)
         await self.answers()

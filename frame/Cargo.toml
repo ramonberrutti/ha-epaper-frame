@@ -15,6 +15,7 @@ hkdf = "0.13"
 hmac = "0.13"
 httparse = "1.10"
 mdns-sd = "0.23"
+qrcodegen = "1.8"
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde_json = "1"

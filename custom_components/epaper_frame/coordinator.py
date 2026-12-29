@@ -1,15 +1,14 @@
-"""Chooses photos, sends them to the frame and follows what it shows."""
+"""Sends photos to the frame and follows what it shows."""
 
 import asyncio
 import logging
 import shutil
-from collections.abc import Iterable
-from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from zlib import crc32
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -25,11 +24,9 @@ from .const import (
     CONF_SATURATION,
     DEFAULT_SATURATION,
     DOMAIN,
-    SOURCE_SURPRISE,
 )
+from .photo import Photo
 from .picture import PhotoError, convert
-from .sources import Photo
-from .sources.family import FamilyPhotos
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,23 +54,12 @@ class FrameCoordinator(DataUpdateCoordinator[FrameStatus]):
         self._client = client
         self._store: Store[dict[str, Any]] = _store(hass, entry)
         self._folder = _folder(hass, entry)
-        media = hass.config.media_dirs
-        media_folder = media.get("local") or next(
-            iter(media.values()), hass.config.path("media")
-        )
-        self.sources = {
-            source.key: source
-            for source in (FamilyPhotos(Path(media_folder, "frame")),)
-        }
 
         # Saved. `wanted` is the photo that should be on the frame, and `shown`
         # the one that the frame has confirmed.
         self._saved: dict[str, Any] = {}
         self._attempts = 0
         self._changing = asyncio.Lock()
-        self._again = False
-        self._problem: str | None = None
-        self._notes: list[str] = []
 
     # What the entities show.
 
@@ -93,12 +79,6 @@ class FrameCoordinator(DataUpdateCoordinator[FrameStatus]):
         return dt_util.parse_datetime(self.shown["drawn"]) if self.shown else None
 
     @property
-    def source(self) -> str:
-        """The chosen source."""
-        source = self._saved.get("source")
-        return source if source in self.sources else SOURCE_SURPRISE
-
-    @property
     def busy(self) -> bool:
         """Whether a photo is being prepared or drawn."""
         return self._changing.locked() or self.data.state == "updating"
@@ -106,14 +86,12 @@ class FrameCoordinator(DataUpdateCoordinator[FrameStatus]):
     @property
     def state(self) -> str:
         """ready, updating or problem."""
-        if self.busy:
-            return "updating"
-        return "problem" if self._problem else self.data.state
+        return "updating" if self.busy else self.data.state
 
     @property
     def detail(self) -> str | None:
         """An explanation for people."""
-        return self._problem or self.data.detail or ". ".join(self._notes) or None
+        return self.data.detail
 
     async def async_jpeg(self) -> bytes | None:
         """The photo that is on the frame now."""
@@ -122,80 +100,31 @@ class FrameCoordinator(DataUpdateCoordinator[FrameStatus]):
         path = self._folder / f"{self.shown['crc']}.jpg"
         return await self.hass.async_add_executor_job(_read, path)
 
-    # What people can ask for.
+    # Showing a photo.
 
-    async def async_set_source(self, source: str) -> None:
-        """Use this source from the next change on."""
-        self._saved["source"] = source
-        await self._store.async_save(self._saved)
-        self.async_update_listeners()
-
-    async def async_next(self) -> None:
-        """Show another photo. Extra requests while drawing count as one."""
-        if self.busy:
-            self._again = True
-            return
-        await self._async_change()
-
-    async def async_show(self, name: str) -> None:
-        """Show the named photo from the photo folder, until the next change."""
-        photo = await self.hass.async_add_executor_job(
-            self.sources[FamilyPhotos.key].find, name
-        )
-        if photo is None:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="no_such_photo",
-                translation_placeholders={"photo": name},
-            )
-        self._again = False
-        await self._async_change(photo)
-
-    # Choosing.
-
-    async def _async_change(self, photo: Photo | None = None) -> None:
-        """Prepare a photo and send it."""
+    async def async_show(self, photo: Photo) -> None:
+        """Convert a photo and send it. The newest request wins."""
         async with self._changing:
             self.async_update_listeners()
             try:
-                await self._async_prepare(photo)
-                self._problem = None
+                wanted = await self.hass.async_add_executor_job(self._prepare, photo)
+                self._saved["wanted"] = wanted
+                self._attempts = 0
+                await self._store.async_save(self._saved)
             except PhotoError as err:
-                self._problem = str(err)
-                raise HomeAssistantError(str(err)) from err
+                raise HomeAssistantError(f"{photo.title}: {err}") from err
             finally:
                 self.hass.loop.call_soon(self.async_update_listeners)
         await self.async_refresh()
 
-    async def _async_prepare(self, photo: Photo | None) -> None:
-        # The thread gets a copy, because the rest can change meanwhile.
-        memories = deepcopy(self._saved.get("memories", {}))
-        wanted = await self.hass.async_add_executor_job(self._prepare, memories, photo)
-        self._saved |= {"memories": memories, "wanted": wanted}
-        self._attempts = 0
-        await self._store.async_save(self._saved)
-
-    def _prepare(self, memories: dict[str, Any], asked: Photo | None) -> dict[str, Any]:
-        """Convert the first usable photo. Runs in a background thread."""
-        candidates = [asked] if asked else self._candidates(memories)
-        problems = []
+    def _prepare(self, photo: Photo) -> dict[str, Any]:
+        """Convert the photo and save it. Runs in a background thread."""
         options = self._options
-        for photo in candidates:
-            try:
-                with photo.path.open("rb") as file:
-                    picture = convert(
-                        file,
-                        saturation=options[CONF_SATURATION] / 100,
-                        rotate_180=options[CONF_ROTATE_180],
-                    )
-            except (OSError, PhotoError) as err:
-                problems.append(f"{photo.name}: {err}")
-                continue
-            break
-        else:
-            reason = ". ".join(problems + self._source_notes()) or "The folder is empty"
-            raise PhotoError(f"No photo to show. {reason}")
-
+        picture = convert(
+            BytesIO(photo.content),
+            saturation=options[CONF_SATURATION] / 100,
+            rotate_180=options[CONF_ROTATE_180],
+        )
         jpeg = BytesIO()
         picture.photo.save(jpeg, "JPEG", quality=90)
         # The first bytes hold the CRC. See "The picture format" in SPEC.md.
@@ -203,28 +132,15 @@ class FrameCoordinator(DataUpdateCoordinator[FrameStatus]):
         self._folder.mkdir(exist_ok=True)
         self._write(f"{crc}.epf", picture.data)
         self._write(f"{crc}.jpg", jpeg.getvalue())
-
-        self.sources[photo.source].chosen(
-            memories.setdefault(photo.source, {}), photo, asked is not None
-        )
-        self._notes = problems + self._source_notes()
+        # Kept to convert it again if the options change.
+        self._write(f"{crc}.original", photo.content)
         return {
             "crc": crc,
-            "source": photo.source,
-            "name": photo.name,
+            "photo": photo.reference,
+            "content": f"{crc32(photo.content):08x}",
             "title": photo.title,
-            "author": photo.author,
-            "licence": photo.licence,
             "options": options,
         }
-
-    def _candidates(self, memories: dict[str, Any]) -> Iterable[Photo]:
-        keys = [self.source] if self.source in self.sources else list(self.sources)
-        for key in keys:
-            yield from self.sources[key].candidates(memories.setdefault(key, {}))
-
-    def _source_notes(self) -> list[str]:
-        return [note for source in self.sources.values() for note in source.notes()]
 
     def _write(self, name: str, content: bytes) -> None:
         write_utf8_file_atomic(str(self._folder / name), content, True, "wb")
@@ -261,7 +177,7 @@ class FrameCoordinator(DataUpdateCoordinator[FrameStatus]):
         drawing = status.state == "updating"
         self.update_interval = DRAWING if drawing else IDLE
         if not drawing and not self._changing.locked():
-            self._catch_up()
+            self._apply_options()
         return status
 
     async def _async_sync(self, status: FrameStatus) -> FrameStatus:
@@ -280,7 +196,7 @@ class FrameCoordinator(DataUpdateCoordinator[FrameStatus]):
             _read, self._folder / f"{wanted['crc']}.epf"
         )
         if picture is None:
-            del self._saved["wanted"]  # Lost, so choose another one.
+            del self._saved["wanted"]  # Lost, so leave the frame as it is.
             return status
         try:
             await self._client.show(picture)
@@ -292,47 +208,44 @@ class FrameCoordinator(DataUpdateCoordinator[FrameStatus]):
     async def _async_confirm(self, wanted: dict[str, Any]) -> None:
         """The photo is on the screen, so Home Assistant may show it."""
         old = self.shown
-        if old and all(old[key] == value for key, value in wanted.items()):
+        if old and all(old.get(key) == value for key, value in wanted.items()):
             return
         now = dt_util.utcnow().isoformat()
-        same = old and (old["source"], old["name"]) == (
-            wanted["source"],
-            wanted["name"],
-        )
+        same = old and old.get("content") == wanted.get("content")
         self._saved["shown"] = wanted | {
             "drawn": now,
             "changed": old["changed"] if same else now,
         }
         await self._store.async_save(self._saved)
-        # One that is being prepared isn't in `wanted` yet.
+        # A photo that is being prepared isn't in `wanted` yet.
         if not self._changing.locked():
-            await self.hass.async_add_executor_job(self._clean_up, wanted["crc"])
+            async with self._changing:
+                keep = {wanted["crc"], self._saved.get("wanted", wanted)["crc"]}
+                await self.hass.async_add_executor_job(self._clean_up, keep)
 
-    def _clean_up(self, keep: str) -> None:
+    def _clean_up(self, keep: set[str]) -> None:
         for path in self._folder.iterdir():
-            if path.stem != keep:
+            if path.stem not in keep:
                 path.unlink(missing_ok=True)
 
-    def _catch_up(self) -> None:
-        """Do what had to wait until the frame was ready."""
+    def _apply_options(self) -> None:
+        """Convert the photo again if the options have changed."""
         wanted = self._saved.get("wanted")
-        if self._again or not wanted:
-            self._again = False
-            work = self._async_try_change()
-        elif wanted["options"] != self._options:
-            photo = self.sources[wanted["source"]].find(wanted["name"])
-            if photo is None:
-                return
-            work = self._async_try_change(photo)
-        else:
-            return
-        self.config_entry.async_create_background_task(self.hass, work, "change photo")
+        if wanted and wanted["options"] != self._options:
+            self.config_entry.async_create_background_task(
+                self.hass, self._async_convert_again(wanted), "convert photo again"
+            )
 
-    async def _async_try_change(self, photo: Photo | None = None) -> None:
+    async def _async_convert_again(self, wanted: dict[str, Any]) -> None:
+        content = await self.hass.async_add_executor_job(
+            _read, self._folder / f"{wanted['crc']}.original"
+        )
+        if content is None or self._saved.get("wanted") is not wanted:
+            return
         try:
-            await self._async_change(photo)
+            await self.async_show(Photo(wanted["photo"], wanted["title"], content))
         except HomeAssistantError as err:
-            _LOGGER.debug("Cannot change the photo: %s", err)
+            _LOGGER.warning("Cannot apply the new options: %s", err)
 
 
 def _store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, Any]]:

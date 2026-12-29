@@ -1,6 +1,7 @@
 """The photo that is on the frame now."""
 
 from datetime import datetime
+from typing import Any
 
 from homeassistant.components.image import ImageEntity
 from homeassistant.core import HomeAssistant
@@ -8,6 +9,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import FrameConfigEntry, FrameCoordinator
 from .entity import FrameEntity
+from .photo import async_load
 
 PARALLEL_UPDATES = 0
 
@@ -40,6 +42,6 @@ class CurrentPhoto(FrameEntity, ImageEntity):
         """The photo as a JPEG."""
         return await self.coordinator.async_jpeg()
 
-    async def async_show_photo(self, photo: str) -> None:
+    async def async_show_photo(self, photo: str | dict[str, Any]) -> None:
         """Handle the show_photo action."""
-        await self.coordinator.async_show(photo)
+        await self.coordinator.async_show(await async_load(self.hass, photo))

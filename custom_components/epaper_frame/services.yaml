@@ -6,6 +6,8 @@ show_photo:
   fields:
     photo:
       required: true
-      example: special/rain.jpg
+      example: media-source://media_source/local/rain.jpg
       selector:
-        text:
+        media:
+          accept:
+            - image/*

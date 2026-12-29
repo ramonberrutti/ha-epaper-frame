@@ -13,11 +13,12 @@ from homeassistant.helpers.typing import ConfigType
 from .api import FrameClient, FrameError
 from .const import DOMAIN
 from .coordinator import FrameConfigEntry, FrameCoordinator, async_forget
+from .photo import PHOTO_SCHEMA
 
 _LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-PLATFORMS = [Platform.BUTTON, Platform.IMAGE, Platform.SELECT, Platform.SENSOR]
+PLATFORMS = [Platform.IMAGE, Platform.SENSOR]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -27,7 +28,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         DOMAIN,
         "show_photo",
         entity_domain=IMAGE_DOMAIN,
-        schema={probatio.Required("photo"): cv.string},
+        schema={probatio.Required("photo"): PHOTO_SCHEMA},
         func="async_show_photo",
     )
     return True
