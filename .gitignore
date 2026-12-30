@@ -12,6 +12,7 @@ __pycache__/
 *.[pP][nN][gG]
 *.[wW][eE][bB][pP]
 *.[hH][eE][iI][cC]
+!/custom_components/epaper_frame/brand/*.png
 
 # Local settings, addresses and secrets
 .env

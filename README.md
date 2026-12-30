@@ -73,8 +73,12 @@ The frame shows a pairing code after about 30 seconds.
 
 This needs Home Assistant 2026.10 or later.
 
-1. Copy `custom_components/epaper_frame` to the `custom_components` folder in Home
-   Assistant's configuration folder, and restart Home Assistant.
+1. With [HACS](https://hacs.xyz), open its three-dot menu, choose **Custom
+   repositories**, and add `https://github.com/ramonberrutti/ha-epaper-frame` as an
+   **Integration**. Then download **E-paper photo frame**, and restart Home Assistant.
+
+   Without HACS, copy `custom_components/epaper_frame` to the `custom_components`
+   folder in Home Assistant's configuration folder, and restart it.
 2. Open **Settings > Devices & services**. The frame appears as discovered. If it
    doesn't, add **E-paper photo frame** and type its address.
 3. Type the code that is on the frame.

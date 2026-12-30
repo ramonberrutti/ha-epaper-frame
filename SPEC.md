@@ -348,7 +348,7 @@ Checks for either one:
 ## Rules for the code
 
 - Use one repository: the integration in `custom_components/epaper_frame/`, which is where HACS expects it, and the Rust program in `frame/`.
-- Install the integration by copying its folder by hand.
+- Install the integration with HACS, or by copying its folder by hand.
 - Convert photos with Pillow, which Home Assistant already includes and Pimoroni's driver also uses.
 - Run photo processing in a background thread, one photo at a time, and reject images above 50 megapixels.
 - The frame program must not depend on any image library.
